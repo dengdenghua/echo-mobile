@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Icon
@@ -47,7 +49,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.apk.claw.android.ClawApplication
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import com.apk.claw.android.ui.compose.screen.DotMember
 import com.apk.claw.android.ui.compose.screen.DotRoster
 import com.apk.claw.android.ui.compose.screen.SessionStore
@@ -56,16 +61,17 @@ import com.apk.claw.android.ui.compose.theme.OctopusBackground
 import com.apk.claw.android.ui.compose.theme.OctopusColors
 import com.apk.claw.android.ui.compose.theme.OctopusShape
 import com.apk.claw.android.ui.compose.theme.OctopusType
+import com.apk.claw.android.ui.plugin.PluginActivity
 
 /**
- * Hub:与桌面端 HUB 对齐的三个标签 —— 智能体(Dot 小队 + 本地角色)、应用(手机小程序)、技能。
+ * Hub:与桌面端 HUB 对齐的四个标签 —— 智能体(Dot 小队 + 本地角色)、应用(手机小程序)、插件、技能。
  *
  * 选中一位 Dot 即写入 [DotRoster](对话页监听它并切换),再关闭本页回到对话。
  */
 class HubActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initialTab = intent.getIntExtra(EXTRA_TAB, TAB_AGENTS).coerceIn(TAB_AGENTS, TAB_SKILLS)
+        val initialTab = intent.getIntExtra(EXTRA_TAB, TAB_AGENTS).coerceIn(TAB_AGENTS, TAB_PLUGINS)
         setFeatureContent {
             HubScreen(
                 initialTab = initialTab,
@@ -83,6 +89,7 @@ class HubActivity : ComponentActivity() {
         const val TAB_AGENTS = 0
         const val TAB_APPS = 1
         const val TAB_SKILLS = 2
+        const val TAB_PLUGINS = 3
 
         fun start(context: Context, tab: Int = TAB_AGENTS) {
             context.startActivity(Intent(context, HubActivity::class.java).putExtra(EXTRA_TAB, tab))
@@ -96,7 +103,13 @@ private fun HubScreen(initialTab: Int, onBack: () -> Unit, onChatWith: (String) 
     FeatureScaffold(
         title = stringResource(R.string.hub_title),
         onBack = onBack,
-        action = { if (tab == HubActivity.TAB_APPS) MiniAppMarketAction() },
+        action = {
+            when (tab) {
+                HubActivity.TAB_APPS -> MiniAppMarketAction()
+                HubActivity.TAB_PLUGINS -> PluginManageAction()
+                HubActivity.TAB_SKILLS -> SkillsManageAction()
+            }
+        },
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 8.dp),
@@ -106,6 +119,7 @@ private fun HubScreen(initialTab: Int, onBack: () -> Unit, onChatWith: (String) 
             listOf(
                 HubActivity.TAB_AGENTS to R.string.hub_tab_agents,
                 HubActivity.TAB_APPS to R.string.hub_tab_apps,
+                HubActivity.TAB_PLUGINS to R.string.hub_tab_plugins,
                 HubActivity.TAB_SKILLS to R.string.hub_tab_skills,
             ).forEach { (index, label) ->
                 HubTab(stringResource(label), tab == index) { tab = index }
@@ -114,6 +128,7 @@ private fun HubScreen(initialTab: Int, onBack: () -> Unit, onChatWith: (String) 
         when (tab) {
             HubActivity.TAB_AGENTS -> HubAgents(onChatWith)
             HubActivity.TAB_APPS -> Column(Modifier.weight(1f)) { MiniAppListContent() }
+            HubActivity.TAB_PLUGINS -> HubPluginsContent()
             else -> SkillsContent()
         }
     }
@@ -271,6 +286,107 @@ internal fun MiniAppMarketAction() {
         ctx.startActivity(android.content.Intent(ctx, MiniAppMarketplaceActivity::class.java))
     }) {
         Icon(Icons.Filled.Public, contentDescription = stringResource(R.string.hub_browse_square_apps), tint = FText)
+    }
+}
+
+@Composable
+private fun PluginManageAction() {
+    val ctx = LocalContext.current
+    IconButton(onClick = {
+        ctx.startActivity(Intent(ctx, PluginActivity::class.java))
+    }) {
+        Icon(Icons.Filled.Extension, contentDescription = stringResource(R.string.hub_browse_square_plugins), tint = FText)
+    }
+}
+
+@Composable
+private fun SkillsManageAction() {
+    val ctx = LocalContext.current
+    IconButton(onClick = {
+        ctx.startActivity(Intent(ctx, SkillsActivity::class.java))
+    }) {
+        Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.hub_browse_square_skills), tint = FText)
+    }
+}
+
+@Composable
+private fun ColumnScope.HubPluginsContent() {
+    val ctx = LocalContext.current
+    val plugins = remember {
+        val mgr = ClawApplication.instance.pluginManager
+        if (mgr.getAllPlugins().isEmpty()) {
+            mgr.discoverPlugins()
+        }
+        mgr.getAllPlugins()
+            .filter { it.manifest.type != "mini-app" }
+            .sortedBy { it.manifest.name }
+    }
+    LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item { FSectionTitle(stringResource(R.string.hub_plugins_installed_section)) }
+        if (plugins.isEmpty()) {
+            item { FEmpty(stringResource(R.string.hub_plugins_empty)) }
+        } else {
+            items(plugins, key = { it.manifest.id }) { info ->
+                Surface(
+                    onClick = { ctx.startActivity(Intent(ctx, PluginActivity::class.java)) },
+                    shape = OctopusShape.large,
+                    color = OctopusBackground.cardSurface,
+                    border = BorderStroke(1.dp, OctopusBackground.cardBorder),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        EchoGlassIconTile(
+                            id = info.manifest.id,
+                            name = info.manifest.name,
+                            tags = listOf(info.manifest.description, info.manifest.type),
+                            kind = EchoEntityKind.PLUGIN,
+                            size = 40.dp,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                info.manifest.name,
+                                color = FText,
+                                fontSize = OctopusType.bodyStrong,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (info.manifest.description.isNotBlank()) {
+                                Text(
+                                    info.manifest.description,
+                                    color = FMuted,
+                                    fontSize = OctopusType.caption,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        FPill(
+                            text = stringResource(
+                                if (info.isLoaded) R.string.hub_plugin_status_loaded
+                                else R.string.hub_plugin_status_available,
+                            ),
+                            color = if (info.isLoaded) OctopusColors.Accent else FMuted,
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            HubLinkRow(Icons.Filled.Extension, stringResource(R.string.hub_plugins_manage_local)) {
+                ctx.startActivity(Intent(ctx, PluginActivity::class.java))
+            }
+        }
+        item {
+            HubLinkRow(Icons.Filled.Public, stringResource(R.string.hub_plugins_browse_market)) {
+                ctx.startActivity(Intent(ctx, MiniAppMarketplaceActivity::class.java))
+            }
+        }
     }
 }
 

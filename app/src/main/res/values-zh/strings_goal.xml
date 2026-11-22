@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 目标校验与循环终止文案（由 GoalVerifier、DefaultAgentService、ActivityActivity 引用）。六语言目录需保持相同键集合。 -->
+<resources>
+    <string name="agent_loop_stopped">任务完成（检测到死循环，已自动停止）</string>
+    <string name="goal_check_not_reached">[目标校验] 目标尚未达成：%1$s</string>
+    <string name="goal_reason_not_checked">未核验</string>
+    <string name="goal_reason_check_off">未开启视觉核验或缺少模型配置</string>
+    <string name="goal_reason_no_screenshot">未能获取截图，请检查目标设备</string>
+    <string name="goal_reason_interrupted">目标校验超时或中断，请检查实际结果</string>
+    <string name="goal_reason_missing_input">缺少任务目标、截图或视觉模型配置</string>
+    <string name="goal_reason_unavailable">目标校验暂不可用，请检查实际结果</string>
+    <string name="goal_reason_no_verdict">视觉模型未给出明确判断</string>
+    <string name="goal_reason_no_result">未返回核验结果</string>
+    <string name="goal_present_not_achieved">目标尚未完成：%1$s\n\n执行反馈：%2$s</string>
+    <string name="goal_present_unverified">结果待核验：%1$s\n\n执行反馈：%2$s</string>
+    <string name="goal_label_achieved">目标已完成</string>
+    <string name="goal_label_not_achieved">目标尚未完成</string>
+    <string name="goal_label_unverified">结果待核验</string>
+</resources>

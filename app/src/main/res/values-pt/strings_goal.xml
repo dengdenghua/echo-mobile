@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_loop_stopped">Tarefa concluída (loop infinito detectado, interrompida automaticamente)</string>
+    <string name="goal_check_not_reached">[Verificação de meta] Meta ainda não alcançada: %1$s</string>
+    <string name="goal_reason_not_checked">Não verificado</string>
+    <string name="goal_reason_check_off">A verificação visual está desativada ou o modelo não está configurado</string>
+    <string name="goal_reason_no_screenshot">Não foi possível capturar a tela; verifique o dispositivo de destino</string>
+    <string name="goal_reason_interrupted">A verificação de meta atingiu o tempo limite ou foi interrompida; confira o resultado real</string>
+    <string name="goal_reason_missing_input">Falta a meta da tarefa, a captura de tela ou a configuração do modelo visual</string>
+    <string name="goal_reason_unavailable">A verificação de meta está temporariamente indisponível; confira o resultado real</string>
+    <string name="goal_reason_no_verdict">O modelo visual não retornou um veredito claro</string>
+    <string name="goal_reason_no_result">Nenhum resultado de verificação foi retornado</string>
+    <string name="goal_present_not_achieved">Meta não alcançada: %1$s\n\nFeedback da execução: %2$s</string>
+    <string name="goal_present_unverified">Resultado não verificado: %1$s\n\nFeedback da execução: %2$s</string>
+    <string name="goal_label_achieved">Meta alcançada</string>
+    <string name="goal_label_not_achieved">Meta não alcançada</string>
+    <string name="goal_label_unverified">Resultado não verificado</string>
+</resources>

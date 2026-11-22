@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hub_tab_plugins">插件</string>
+    <string name="hub_plugins_installed_section">本地已安装插件与工具</string>
+    <string name="hub_plugins_manage_local">管理本地与外部插件</string>
+    <string name="hub_plugins_browse_market">浏览广场应用与扩展</string>
+    <string name="hub_plugins_empty">暂无已安装插件，可进入本地插件管理或前往广场探索更多能力。</string>
+    <string name="hub_plugin_status_loaded">已加载</string>
+    <string name="hub_plugin_status_available">可加载</string>
+    <string name="hub_browse_square_plugins">管理插件</string>
+    <string name="hub_browse_square_skills">管理本地技能</string>
+
+    <string name="continuity_section_title">跨设备续接与审批</string>
+    <string name="continuity_pending_approval">待审批</string>
+    <string name="continuity_stall_alert">停滞告警</string>
+    <string name="continuity_active_task">进行中</string>
+    <string name="continuity_handoff_badge">设备接力</string>
+    <string name="continuity_risk_label">风险等级：%1$s</string>
+    <string name="continuity_approve_action">批准</string>
+    <string name="continuity_deny_action">拒绝</string>
+</resources>

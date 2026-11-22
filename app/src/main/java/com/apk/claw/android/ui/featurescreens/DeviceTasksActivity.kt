@@ -70,6 +70,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.apk.claw.android.R
 import com.apk.claw.android.appViewModel
+import com.apk.claw.android.tentacle.ContinuityItem
+import com.apk.claw.android.tentacle.ContinuityRelay
+import com.apk.claw.android.tentacle.ContinuitySnapshot
 import com.apk.claw.android.ui.compose.component.EchoButtonBusyLine
 import com.apk.claw.android.ui.compose.component.EchoLoadingPanel
 import com.apk.claw.android.ui.compose.component.EchoProgressLine
@@ -152,6 +155,7 @@ private class TaskWorkspaceState(private val context: Context) {
     var stages by mutableStateOf<List<StageDraft>>(emptyList())
     var tasks by mutableStateOf<List<JsonObject>>(emptyList())
     var devices by mutableStateOf<List<JsonObject>>(emptyList())
+    var continuity by mutableStateOf(ContinuitySnapshot.EMPTY)
     var target by mutableStateOf("")
     var text by mutableStateOf("")
     var error by mutableStateOf("")
@@ -184,17 +188,22 @@ private class TaskWorkspaceState(private val context: Context) {
             }
             tasks = client.taskWorkspace("list").getAsJsonArray("tasks").map { it.asJsonObject }
             devices = client.taskWorkspace("devices").getAsJsonArray("devices").map { it.asJsonObject }
+            continuity = runCatching {
+                ContinuityRelay.parseSnapshot(client.taskWorkspace("continuity_snapshot"))
+            }.getOrElse { ContinuitySnapshot.EMPTY }
             loadError = ""
         } catch (timeout: TimeoutCancellationException) {
             XLog.e("DeviceTasks", "Task workspace polling timed out", timeout)
             tasks = emptyList()
             devices = emptyList()
+            continuity = ContinuitySnapshot.EMPTY
             loadError = context.getString(R.string.devicetasks_error_load_timeout)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
             tasks = emptyList()
             devices = emptyList()
+            continuity = ContinuitySnapshot.EMPTY
             loadError = failure.message ?: context.getString(R.string.devicetasks_error_hub_unavailable)
         }
         loaded = true
@@ -291,6 +300,10 @@ private fun ColumnScope.DeviceTasksContent(state: TaskWorkspaceState, perform: T
             color = FSub, fontSize = OctopusType.caption, lineHeight = CaptionLineHeight,
             modifier = Modifier.padding(horizontal = OctopusSpacing.lg, vertical = OctopusSpacing.xs),
         )
+        if (state.continuity.hasActionableItems) {
+            FSectionTitle(stringResource(R.string.continuity_section_title))
+            ContinuitySection(state.continuity, state.busy, perform)
+        }
         FSectionTitle(stringResource(R.string.devicetasks_section_new))
         TaskComposer(state) { perform("submit", it) }
         FSectionTitle(stringResource(R.string.devicetasks_section_tasks))
@@ -868,5 +881,127 @@ private fun SecondaryButton(
         modifier = modifier,
     ) {
         Text(text, fontSize = OctopusType.label, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun ContinuitySection(snapshot: ContinuitySnapshot, busy: Boolean, perform: TaskCommand) {
+    snapshot.pendingApprovals.forEach { item ->
+        key(item.itemId) {
+            ContinuityItemCard(
+                item = item,
+                badgeRes = R.string.continuity_pending_approval,
+                badgeColor = FWarning,
+                busy = busy,
+                showApprovalButtons = item.approvalId.isNotBlank(),
+                perform = perform,
+            )
+        }
+    }
+    snapshot.stallAlerts.forEach { item ->
+        key(item.itemId) {
+            ContinuityItemCard(
+                item = item,
+                badgeRes = R.string.continuity_stall_alert,
+                badgeColor = FError,
+                busy = busy,
+                showApprovalButtons = false,
+                perform = perform,
+            )
+        }
+    }
+    snapshot.handoffs.forEach { item ->
+        key(item.itemId) {
+            ContinuityItemCard(
+                item = item,
+                badgeRes = R.string.continuity_handoff_badge,
+                badgeColor = OctopusColors.Accent,
+                busy = busy,
+                showApprovalButtons = false,
+                perform = perform,
+            )
+        }
+    }
+    snapshot.activeTasks.forEach { item ->
+        key(item.itemId) {
+            ContinuityItemCard(
+                item = item,
+                badgeRes = R.string.continuity_active_task,
+                badgeColor = OctopusColors.Accent,
+                busy = busy,
+                showApprovalButtons = false,
+                perform = perform,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContinuityItemCard(
+    item: ContinuityItem,
+    @StringRes badgeRes: Int,
+    badgeColor: Color,
+    busy: Boolean,
+    showApprovalButtons: Boolean,
+    perform: TaskCommand,
+) {
+    FCard {
+        Column(verticalArrangement = Arrangement.spacedBy(OctopusSpacing.xs)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    item.title.ifBlank { item.runId },
+                    color = FText,
+                    fontSize = OctopusType.bodyStrong,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(OctopusSpacing.sm))
+                FPill(stringResource(badgeRes), badgeColor)
+            }
+            val metaParts = buildList {
+                if (item.sourceDevice.isNotBlank()) add(item.sourceDevice)
+                if (item.targetDevices.isNotEmpty()) add("→ ${item.targetDevices.joinToString(", ")}")
+                if (item.riskLevel == "high" || item.riskLevel == "medium") {
+                    add(stringResource(R.string.continuity_risk_label, item.riskLevel))
+                }
+            }
+            if (metaParts.isNotEmpty()) {
+                Text(metaParts.joinToString(" · "), color = FMuted, fontSize = OctopusType.caption)
+            }
+            if (item.summary.isNotBlank()) {
+                Text(item.summary, color = FSub, fontSize = OctopusType.caption, lineHeight = CaptionLineHeight)
+            }
+            if (showApprovalButtons) {
+                Spacer(Modifier.height(OctopusSpacing.xs))
+                Row(horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.sm), modifier = Modifier.fillMaxWidth()) {
+                    SecondaryButton(
+                        stringResource(R.string.continuity_deny_action),
+                        enabled = !busy,
+                        color = FError,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        perform("continuity_decide", ContinuityRelay.buildDecisionArgs(item.approvalId, false))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            perform("continuity_decide", ContinuityRelay.buildDecisionArgs(item.approvalId, true))
+                        },
+                        enabled = !busy,
+                        shape = OctopusShape.small,
+                        border = BorderStroke(1.dp, OctopusColors.Accent),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OctopusColors.Accent),
+                        contentPadding = PaddingValues(horizontal = OctopusSpacing.md, vertical = OctopusSpacing.sm),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(
+                            stringResource(R.string.continuity_approve_action),
+                            fontSize = OctopusType.label,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

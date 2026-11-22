@@ -106,6 +106,7 @@ fun MarketTab(
     onOpenAppStore: () -> Unit,
     onOpenMySkills: () -> Unit,
     onOpenMyApps: () -> Unit,
+    onOpenMyPlugins: (() -> Unit)? = null,
 ) {
     var kind by remember { mutableStateOf(MarketKind.SKILL) }
     var category by remember { mutableStateOf<String?>(null) }
@@ -139,8 +140,8 @@ fun MarketTab(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 顶部「我的/已安装」入口(用户拍板放这):我的技能 / 我的小程序 —— 已装管理,非货架
-        MyStuffRow(onOpenMySkills, onOpenMyApps)
+        // 顶部「我的/已安装」入口(与三端 HUB 标签对齐: 技能 / 插件 / 应用)
+        MyStuffRow(onOpenMySkills, onOpenMyApps, onOpenMyPlugins)
         MarketKindTabs(kind) { kind = it; sort = MarketSort.LATEST; category = null }
         MarketSortRow(sort) { sort = it }
         if (categories.isNotEmpty()) {
@@ -340,7 +341,11 @@ private fun MarketItemCard(item: MarketItem, kind: MarketKind, onClick: () -> Un
 }
 
 @Composable
-private fun MyStuffRow(onMySkills: () -> Unit, onMyApps: () -> Unit) {
+private fun MyStuffRow(
+    onMySkills: () -> Unit,
+    onMyApps: () -> Unit,
+    onMyPlugins: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -348,6 +353,9 @@ private fun MyStuffRow(onMySkills: () -> Unit, onMyApps: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.sm),
     ) {
         MyStuffPill(Icons.Filled.Bolt, stringResource(R.string.market_mine_skills), Modifier.weight(1f), onMySkills)
+        if (onMyPlugins != null) {
+            MyStuffPill(Icons.Filled.Extension, stringResource(R.string.hub_tab_plugins), Modifier.weight(1f), onMyPlugins)
+        }
         MyStuffPill(Icons.Filled.Apps, stringResource(R.string.market_mine_apps), Modifier.weight(1f), onMyApps)
     }
 }

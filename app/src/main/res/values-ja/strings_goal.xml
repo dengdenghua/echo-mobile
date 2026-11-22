@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_loop_stopped">タスク完了（無限ループを検出したため自動停止しました）</string>
+    <string name="goal_check_not_reached">[目標検証] 目標がまだ達成されていません：%1$s</string>
+    <string name="goal_reason_not_checked">未検証</string>
+    <string name="goal_reason_check_off">視覚検証がオフまたはモデルが未設定です</string>
+    <string name="goal_reason_no_screenshot">スクリーンショットを取得できませんでした。対象端末を確認してください</string>
+    <string name="goal_reason_interrupted">目標検証がタイムアウトまたは中断されました。実際の結果を確認してください</string>
+    <string name="goal_reason_missing_input">タスク目標、スクリーンショット、または視覚モデル設定が不足しています</string>
+    <string name="goal_reason_unavailable">目標検証を一時的に利用できません。実際の結果を確認してください</string>
+    <string name="goal_reason_no_verdict">視覚モデルが明確な判定を返しませんでした</string>
+    <string name="goal_reason_no_result">検証結果が返されませんでした</string>
+    <string name="goal_present_not_achieved">目標未達成：%1$s\n\n実行フィードバック：%2$s</string>
+    <string name="goal_present_unverified">結果要確認：%1$s\n\n実行フィードバック：%2$s</string>
+    <string name="goal_label_achieved">目標達成済み</string>
+    <string name="goal_label_not_achieved">目標未達成</string>
+    <string name="goal_label_unverified">結果要確認</string>
+</resources>

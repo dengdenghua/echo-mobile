@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hub_tab_plugins">Plug-ins</string>
+    <string name="hub_plugins_installed_section">Plug-ins e ferramentas instalados</string>
+    <string name="hub_plugins_manage_local">Gerenciar plug-ins locais</string>
+    <string name="hub_plugins_browse_market">Explorar extensões na praça</string>
+    <string name="hub_plugins_empty">Nenhum plug-in instalado. Gerencie ou explore a praça abaixo.</string>
+    <string name="hub_plugin_status_loaded">Carregado</string>
+    <string name="hub_plugin_status_available">Disponível</string>
+    <string name="hub_browse_square_plugins">Gerenciar plug-ins</string>
+    <string name="hub_browse_square_skills">Abrir gerenciador de habilidades</string>
+
+    <string name="continuity_section_title">Continuidade e aprovações entre dispositivos</string>
+    <string name="continuity_pending_approval">Aprovação pendente</string>
+    <string name="continuity_stall_alert">Alerta de bloqueio</string>
+    <string name="continuity_active_task">Em andamento</string>
+    <string name="continuity_handoff_badge">Troca de dispositivo</string>
+    <string name="continuity_risk_label">Risco: %1$s</string>
+    <string name="continuity_approve_action">Aprovar</string>
+    <string name="continuity_deny_action">Negar</string>
+</resources>

@@ -61,6 +61,7 @@ data class PluginManifest(
         private val gson = Gson()
 
         fun fromJson(json: String): PluginManifest? {
+            EchoPackageBridge.tryParseCrossPlatformManifest(json)?.let { return it }
             return try {
                 gson.fromJson(json, PluginManifest::class.java)?.let(::sanitizeNulls)
             } catch (e: Exception) {

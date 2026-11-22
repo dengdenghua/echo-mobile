@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Goal verification & loop termination strings referenced by GoalVerifier, DefaultAgentService, and ActivityActivity. Keep identical keys across all six locales. -->
+<resources>
+    <string name="agent_loop_stopped">Task completed (dead loop detected, stopped automatically)</string>
+    <string name="goal_check_not_reached">[Goal check] Goal not reached yet: %1$s</string>
+    <string name="goal_reason_not_checked">Not checked</string>
+    <string name="goal_reason_check_off">Vision verification is off or model is not configured</string>
+    <string name="goal_reason_no_screenshot">Could not capture screenshot; check the target device</string>
+    <string name="goal_reason_interrupted">Goal verification timed out or was interrupted; check the actual result</string>
+    <string name="goal_reason_missing_input">Missing task goal, screenshot, or vision model configuration</string>
+    <string name="goal_reason_unavailable">Goal verification is temporarily unavailable; check the actual result</string>
+    <string name="goal_reason_no_verdict">Vision model did not return a clear verdict</string>
+    <string name="goal_reason_no_result">No verification result returned</string>
+    <string name="goal_present_not_achieved">Goal not achieved: %1$s\n\nExecution feedback: %2$s</string>
+    <string name="goal_present_unverified">Result unverified: %1$s\n\nExecution feedback: %2$s</string>
+    <string name="goal_label_achieved">Goal achieved</string>
+    <string name="goal_label_not_achieved">Goal not achieved</string>
+    <string name="goal_label_unverified">Result unverified</string>
+</resources>

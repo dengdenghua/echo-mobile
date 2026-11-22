@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hub_tab_plugins">プラグイン</string>
+    <string name="hub_plugins_installed_section">インストール済みプラグイン</string>
+    <string name="hub_plugins_manage_local">ローカルプラグイン管理</string>
+    <string name="hub_plugins_browse_market">スクエアで拡張を探す</string>
+    <string name="hub_plugins_empty">プラグインはまだありません。下から管理またはスクエアを開けます。</string>
+    <string name="hub_plugin_status_loaded">読込済み</string>
+    <string name="hub_plugin_status_available">利用可能</string>
+    <string name="hub_browse_square_plugins">プラグイン管理</string>
+    <string name="hub_browse_square_skills">スキル管理を開く</string>
+
+    <string name="continuity_section_title">デバイス連携と承認</string>
+    <string name="continuity_pending_approval">承認待ち</string>
+    <string name="continuity_stall_alert">停滞アラート</string>
+    <string name="continuity_active_task">実行中</string>
+    <string name="continuity_handoff_badge">引き継ぎ</string>
+    <string name="continuity_risk_label">リスク: %1$s</string>
+    <string name="continuity_approve_action">承認</string>
+    <string name="continuity_deny_action">拒否</string>
+</resources>

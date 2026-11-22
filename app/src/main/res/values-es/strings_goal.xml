@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_loop_stopped">Tarea completada (bucle infinito detectado, detenida automáticamente)</string>
+    <string name="goal_check_not_reached">[Verificación de objetivo] Objetivo aún no alcanzado: %1$s</string>
+    <string name="goal_reason_not_checked">Sin verificar</string>
+    <string name="goal_reason_check_off">La verificación visual está desactivada o falta configurar el modelo</string>
+    <string name="goal_reason_no_screenshot">No se pudo capturar la pantalla; revisa el dispositivo de destino</string>
+    <string name="goal_reason_interrupted">La verificación de objetivo expiró o se interrumpió; revisa el resultado real</string>
+    <string name="goal_reason_missing_input">Falta el objetivo de la tarea, la captura de pantalla o el modelo visual</string>
+    <string name="goal_reason_unavailable">La verificación de objetivo no está disponible temporalmente; revisa el resultado real</string>
+    <string name="goal_reason_no_verdict">El modelo visual no devolvió un veredicto claro</string>
+    <string name="goal_reason_no_result">No se devolvió resultado de verificación</string>
+    <string name="goal_present_not_achieved">Objetivo no alcanzado: %1$s\n\nResumen de ejecución: %2$s</string>
+    <string name="goal_present_unverified">Resultado sin verificar: %1$s\n\nResumen de ejecución: %2$s</string>
+    <string name="goal_label_achieved">Objetivo alcanzado</string>
+    <string name="goal_label_not_achieved">Objetivo no alcanzado</string>
+    <string name="goal_label_unverified">Resultado sin verificar</string>
+</resources>

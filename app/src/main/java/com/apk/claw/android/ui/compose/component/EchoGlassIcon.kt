@@ -55,23 +55,41 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
+private fun generatedPalette(id: String): GeneratedTonePalette =
+    EchoGlassIconSpec.tonePalettes.getValue(id)
+
 /**
- * Shared 7 functional Liquid Glass palettes (1:1 aligned with OS & AI Web).
+ * Shared 7 functional Liquid Glass palettes (generated from design-tokens/echo-icons.json).
  */
 @Suppress("MagicNumber")
 enum class EchoGlassTone(
+    val id: String,
     val top: Color,
     val mid: Color,
     val bottom: Color,
     val shadow: Color,
 ) {
-    BRAND(Color(0xFF5AE6FF), Color(0xFF1898D6), Color(0xFF0C5696), Color(0xFF072B54)),
-    OCEAN(Color(0xFF4CB4FF), Color(0xFF1B72E8), Color(0xFF0E41A6), Color(0xFF07225A)),
-    LAGOON(Color(0xFF4AE2C8), Color(0xFF13A69E), Color(0xFF0A626D), Color(0xFF06343B)),
-    CORAL(Color(0xFFFF8E72), Color(0xFFEC4A5E), Color(0xFFB51D44), Color(0xFF5A0B21)),
-    AMBER(Color(0xFFFFD166), Color(0xFFF58F29), Color(0xFFC45312), Color(0xFF5C2406)),
-    VIOLET(Color(0xFFB58BFF), Color(0xFF764AE6), Color(0xFF4622A8), Color(0xFF220E59)),
-    GRAPHITE(Color(0xFF68778C), Color(0xFF3A4454), Color(0xFF1E242E), Color(0xFF0C0F14)),
+    BRAND("brand"),
+    OCEAN("ocean"),
+    LAGOON("lagoon"),
+    CORAL("coral"),
+    AMBER("amber"),
+    VIOLET("violet"),
+    GRAPHITE("graphite");
+
+    constructor(id: String, palette: GeneratedTonePalette = generatedPalette(id)) : this(
+        id = id,
+        top = Color(palette.topArgb),
+        mid = Color(palette.midArgb),
+        bottom = Color(palette.bottomArgb),
+        shadow = Color(palette.shadowArgb),
+    )
+
+    companion object {
+        private val BY_ID: Map<String, EchoGlassTone> = entries.associateBy { it.id }
+
+        fun fromId(id: String): EchoGlassTone = BY_ID[id.lowercase()] ?: VIOLET
+    }
 }
 
 enum class EchoEntityKind {
@@ -90,11 +108,6 @@ data class EchoGlassSpec(
     val icon: ImageVector,
     val tone: EchoGlassTone,
     val key: String,
-)
-
-private data class KeyTone(
-    val key: String,
-    val tone: EchoGlassTone,
 )
 
 private val CAMEL_SPLIT_REGEX = Regex("([a-z])([A-Z])")
@@ -138,89 +151,27 @@ object EchoEntityIconResolver {
         "downloads" to Icons.Rounded.Download,
     )
 
-    private val EXACT_ENTITY_MAP: Map<String, KeyTone> = mapOf(
-        // Workbench built-ins
-        "local-database" to KeyTone("database", EchoGlassTone.LAGOON),
-        "database" to KeyTone("database", EchoGlassTone.LAGOON),
-        "mail" to KeyTone("mail", EchoGlassTone.OCEAN),
-        "projects" to KeyTone("kanban", EchoGlassTone.VIOLET),
-        "paper-trading" to KeyTone("chart", EchoGlassTone.LAGOON),
-        "paper_trading" to KeyTone("chart", EchoGlassTone.LAGOON),
-        "paper_trading_replica" to KeyTone("chart", EchoGlassTone.LAGOON),
-        "trading" to KeyTone("chart", EchoGlassTone.LAGOON),
-        "design" to KeyTone("pen", EchoGlassTone.CORAL),
-        "narrative" to KeyTone("quill", EchoGlassTone.AMBER),
-        "narrative_studio" to KeyTone("quill", EchoGlassTone.AMBER),
-        "evolution" to KeyTone("helix", EchoGlassTone.BRAND),
-        "self_evolution" to KeyTone("helix", EchoGlassTone.BRAND),
-        "intelligence" to KeyTone("bolt", EchoGlassTone.AMBER),
-        "community" to KeyTone("people", EchoGlassTone.OCEAN),
-
-        // Core / bundled plugins & Hub iconKeys
-        "knowledge_storage" to KeyTone("database", EchoGlassTone.LAGOON),
-        "knowledge" to KeyTone("database", EchoGlassTone.LAGOON),
-        "clip_studio" to KeyTone("play-file", EchoGlassTone.CORAL),
-        "director_stage" to KeyTone("play", EchoGlassTone.CORAL),
-        "comfyui_bridge" to KeyTone("bolt", EchoGlassTone.VIOLET),
-        "mx2025_viewer" to KeyTone("chat", EchoGlassTone.OCEAN),
-        "whale_eye" to KeyTone("search", EchoGlassTone.LAGOON),
-        "github" to KeyTone("terminal", EchoGlassTone.GRAPHITE),
-        "project_wiki" to KeyTone("book", EchoGlassTone.LAGOON),
-        "photos" to KeyTone("flower", EchoGlassTone.AMBER),
-        "media" to KeyTone("play", EchoGlassTone.CORAL),
-        "sync" to KeyTone("link", EchoGlassTone.LAGOON),
-        "home" to KeyTone("bolt", EchoGlassTone.AMBER),
-        "download" to KeyTone("downloads", EchoGlassTone.OCEAN),
-        "downloads" to KeyTone("downloads", EchoGlassTone.OCEAN),
-        "cloud" to KeyTone("drive", EchoGlassTone.OCEAN),
-        "documents" to KeyTone("book", EchoGlassTone.LAGOON),
-        "ai" to KeyTone("echo-brand", EchoGlassTone.BRAND),
-    )
-
-    private val SEMANTIC_RULES: List<Pair<Regex, KeyTone>> = listOf(
-        Regex("email|imap|smtp|\\bmail|gmail|outlook|邮件|邮箱") to KeyTone("mail", EchoGlassTone.OCEAN),
-        Regex("security|safety|vuln|\\bo?auth\\b|authentication|authorization|legal|contract|privacy|trust|shield|安全|隐私|法律|合同|权限") to
-            KeyTone("shield", EchoGlassTone.AMBER),
-        Regex("video|film|cinema|media|movie|music|audio|voice|speech|\\btts\\b|podcast|\\bclip|director|dubbing|剪辑|影视|动画|视频|影音|音频|音乐|配音") to
-            KeyTone("play", EchoGlassTone.CORAL),
-        Regex("image|photo|picture|gallery|poster|pixel|wallpaper|seedream|inpaint|图片|相册|照片|海报|壁纸") to
-            KeyTone("picture", EchoGlassTone.AMBER),
-        Regex("database|\\bsql\\b|storage|\\bdrive\\b|\\bnas\\b|backup|\\bsync\\b|cloud|\\bfiles?\\b|folder|数据库|存储|云盘|备份|同步|文件") to
-            KeyTone("database", EchoGlassTone.LAGOON),
-        Regex("\\bdata\\b|chart|\\bstats?\\b|statistics|finance|financial|equity|stock|trading|quant|\\bdcf\\b|valuation|metric|dashboard|分析|统计|金融|股票|交易|数据") to
-            KeyTone("chart", EchoGlassTone.LAGOON),
-        Regex("browser|browse|scrap|crawl|playwright|\\bseo\\b|\\bweb\\b|http|\\burl\\b|search|\\bfetch\\b|浏览|爬虫|网页|搜索") to
-            KeyTone("globe", EchoGlassTone.LAGOON),
-        Regex("research|paper|wiki|knowledge|science|\\bdocs?\\b|\\bpdf\\b|\\bdocx\\b|\\bxlsx\\b|\\bpptx\\b|report|writing|writer|\\bnotes?\\b|notion|education|course|tutor|学术|论文|研究|知识|文档|写作|报告|教育|课程") to
-            KeyTone("book", EchoGlassTone.LAGOON),
-        Regex("design|figma|canva|visual|brand|palette|creative|canvas|sketch|illustration|uiux|设计|视觉|创意|画布") to
-            KeyTone("pen", EchoGlassTone.CORAL),
-        Regex("project|kanban|sprint|\\bokr\\b|\\btasks?\\b|\\btodos?\\b|planner|\\bjira\\b|linear|calendar|meeting|项目|任务|计划|日程|会议") to
-            KeyTone("kanban", EchoGlassTone.VIOLET),
-        Regex("workflow|pipeline|automation|routine|trigger|\\bcron\\b|\\bn8n\\b|zapier|homeassistant|工作流|自动化|定时|编排") to
-            KeyTone("bolt", EchoGlassTone.AMBER),
-        Regex("\\bcode\\b|coding|\\bgit\\b|github|gitlab|devops|\\bk8s\\b|docker|\\bcli\\b|terminal|shell|\\bssh\\b|\\bapis?\\b|frontend|backend|typescript|python|\\btests?\\b|debug|shizuku|\\badb\\b|编程|开发|代码|终端|部署|运维|调试") to
-            KeyTone("terminal", EchoGlassTone.GRAPHITE),
-        Regex("\\bchat\\b|message|slack|discord|telegram|feishu|lark|dingtalk|wechat|community|social|\\bteam\\b|marketing|\\bcopy\\b|copywrit|社区|广场|聊天|协作|团队|营销") to
-            KeyTone("people", EchoGlassTone.OCEAN),
-        Regex("agent|\\bbot\\b|swarm|\\bllm\\b|model|openai|gemini|claude|codex|opencode|evolution|\\bai\\b|智能体|模型|进化") to
-            KeyTone("echo-brand", EchoGlassTone.BRAND),
-    )
-
-    private fun toSpec(kt: KeyTone): EchoGlassSpec =
+    private fun toSpec(kt: GeneratedKeyTone): EchoGlassSpec =
         EchoGlassSpec(
             icon = KEY_VECTORS[kt.key] ?: Icons.Rounded.Extension,
-            tone = kt.tone,
+            tone = EchoGlassTone.fromId(kt.toneId),
             key = kt.key,
         )
 
-    private fun defaultForKind(kind: EchoEntityKind): KeyTone = when (kind) {
-        EchoEntityKind.SKILL, EchoEntityKind.TOOL -> KeyTone("bolt", EchoGlassTone.BRAND)
-        EchoEntityKind.APP, EchoEntityKind.MINIAPP -> KeyTone("grid", EchoGlassTone.OCEAN)
-        EchoEntityKind.ENGINE -> KeyTone("terminal", EchoGlassTone.GRAPHITE)
-        EchoEntityKind.AGENT -> KeyTone("echo-brand", EchoGlassTone.BRAND)
-        EchoEntityKind.PLUGIN, EchoEntityKind.CONNECTOR, EchoEntityKind.MCP ->
-            KeyTone("puzzle", EchoGlassTone.VIOLET)
+    private fun defaultForKind(kind: EchoEntityKind): GeneratedKeyTone {
+        val id = when (kind) {
+            EchoEntityKind.SKILL -> "skill"
+            EchoEntityKind.TOOL -> "tool"
+            EchoEntityKind.APP -> "app"
+            EchoEntityKind.MINIAPP -> "miniapp"
+            EchoEntityKind.ENGINE -> "engine"
+            EchoEntityKind.AGENT -> "agent"
+            EchoEntityKind.PLUGIN -> "plugin"
+            EchoEntityKind.CONNECTOR -> "connector"
+            EchoEntityKind.MCP -> "mcp"
+        }
+        return EchoGlassIconSpec.kindDefaults[id]
+            ?: EchoGlassIconSpec.kindDefaults.getValue("default")
     }
 
     private fun normalizeSearchText(parts: List<String?>): String =
@@ -243,19 +194,19 @@ object EchoEntityIconResolver {
         for (candidate in listOf(iconKey, id)) {
             val exactKey = candidate?.trim()?.lowercase()
             if (!exactKey.isNullOrEmpty()) {
-                EXACT_ENTITY_MAP[exactKey]?.let { return toSpec(it) }
+                EchoGlassIconSpec.exactEntityIcons[exactKey]?.let { return toSpec(it) }
             }
         }
 
         val primaryText = normalizeSearchText(listOf(id, name, iconKey))
         if (primaryText.isNotEmpty()) {
-            SEMANTIC_RULES.firstOrNull { (regex, _) -> regex.containsMatchIn(primaryText) }
+            EchoGlassIconSpec.semanticRules.firstOrNull { (regex, _) -> regex.containsMatchIn(primaryText) }
                 ?.let { (_, kt) -> return toSpec(kt) }
         }
 
         val secondaryText = normalizeSearchText(listOf(category) + tags)
         if (secondaryText.isNotEmpty()) {
-            SEMANTIC_RULES.firstOrNull { (regex, _) -> regex.containsMatchIn(secondaryText) }
+            EchoGlassIconSpec.semanticRules.firstOrNull { (regex, _) -> regex.containsMatchIn(secondaryText) }
                 ?.let { (_, kt) -> return toSpec(kt) }
         }
 
@@ -263,7 +214,7 @@ object EchoEntityIconResolver {
     }
 
     fun specForKey(key: String, tone: EchoGlassTone): EchoGlassSpec =
-        toSpec(KeyTone(key, tone))
+        toSpec(GeneratedKeyTone(key, tone.id))
 }
 
 private const val SQUIRCLE_RADIUS_PERCENT = 23

@@ -176,6 +176,7 @@ fun FeatureHubScreen(
                     onOpenAppStore = { ctx.open(MiniAppMarketplaceActivity::class.java) },
                     onOpenMySkills = { HubActivity.start(ctx, HubActivity.TAB_SKILLS) },
                     onOpenMyApps = { HubActivity.start(ctx, HubActivity.TAB_APPS) },
+                    onOpenMyPlugins = { HubActivity.start(ctx, HubActivity.TAB_PLUGINS) },
                 )
             }
         }

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hub_tab_plugins">Plugins</string>
+    <string name="hub_plugins_installed_section">Installed plugins &amp; tools</string>
+    <string name="hub_plugins_manage_local">Manage local &amp; external plugins</string>
+    <string name="hub_plugins_browse_market">Browse square extensions</string>
+    <string name="hub_plugins_empty">No plugins installed yet. Manage local plugins or browse the square below.</string>
+    <string name="hub_plugin_status_loaded">Loaded</string>
+    <string name="hub_plugin_status_available">Available</string>
+    <string name="hub_browse_square_plugins">Manage plugins</string>
+    <string name="hub_browse_square_skills">Open skills manager</string>
+
+    <string name="continuity_section_title">Cross-device continuity &amp; approvals</string>
+    <string name="continuity_pending_approval">Approval needed</string>
+    <string name="continuity_stall_alert">Stall alert</string>
+    <string name="continuity_active_task">In progress</string>
+    <string name="continuity_handoff_badge">Device handoff</string>
+    <string name="continuity_risk_label">Risk: %1$s</string>
+    <string name="continuity_approve_action">Approve</string>
+    <string name="continuity_deny_action">Deny</string>
+</resources>
