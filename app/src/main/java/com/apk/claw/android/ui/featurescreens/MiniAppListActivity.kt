@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +52,8 @@ import com.apk.claw.android.plugin.MiniAppRegistry
 import com.apk.claw.android.plugin.PermissionGate
 import com.apk.claw.android.plugin.PluginManifest
 import com.apk.claw.android.plugin.SquarePublisher
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import com.apk.claw.android.ui.compose.theme.OctopusColors
 import com.apk.claw.android.ui.compose.theme.OctopusShape
 import kotlinx.coroutines.launch
@@ -187,12 +190,23 @@ private fun MiniAppCard(
     }
 }
 
+private val MiniAppListIconSize = 42.dp
+private val MiniAppListIconGap = 12.dp
+
 @Composable
 private fun MiniAppCardHeader(m: PluginManifest, expanded: Boolean, onToggleExpand: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleExpand),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        EchoGlassIconTile(
+            id = m.id,
+            name = m.name,
+            tags = listOf(m.description),
+            kind = EchoEntityKind.MINIAPP,
+            size = MiniAppListIconSize,
+        )
+        Spacer(Modifier.width(MiniAppListIconGap))
         Column(modifier = Modifier.weight(1f)) {
             Text(m.name.ifBlank { m.id }, color = FText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             if (m.description.isNotBlank()) {

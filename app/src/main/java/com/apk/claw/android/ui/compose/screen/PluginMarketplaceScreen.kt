@@ -48,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import com.apk.claw.android.ui.compose.component.EchoLoadingPanel
 import com.apk.claw.android.registry.PluginRegistryStore
 import com.apk.claw.android.registry.RegistryAsset
@@ -241,6 +243,8 @@ private fun PluginSearchField(query: String, onQuery: (String) -> Unit, modifier
     }
 }
 
+private val PluginCardIconSize = 36.dp
+
 @Composable
 private fun PluginStoreCard(
     asset: RegistryAsset,
@@ -252,23 +256,39 @@ private fun PluginStoreCard(
 ) {
     OctopusCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(OctopusSpacing.md)) {
-            Text(
-                asset.name,
-                color = OctopusColors.TextPrimary,
-                fontSize = OctopusType.bodyStrong,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (asset.kind.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    asset.kind,
-                    color = tint.copy(alpha = 0.8f),
-                    fontSize = OctopusType.tag,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EchoGlassIconTile(
+                    id = asset.slug,
+                    name = asset.name,
+                    category = asset.category,
+                    tags = listOf(asset.kind, asset.description),
+                    kind = EchoEntityKind.PLUGIN,
+                    size = PluginCardIconSize,
                 )
+                Spacer(Modifier.width(OctopusSpacing.sm))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        asset.name,
+                        color = OctopusColors.TextPrimary,
+                        fontSize = OctopusType.bodyStrong,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (asset.kind.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            asset.kind,
+                            color = tint.copy(alpha = 0.8f),
+                            fontSize = OctopusType.tag,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(OctopusSpacing.xs))
             Text(

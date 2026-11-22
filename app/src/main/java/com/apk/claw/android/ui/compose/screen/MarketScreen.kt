@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import com.apk.claw.android.ui.compose.component.EchoLoadingPanel
 import com.apk.claw.android.registry.CommunitySquareApi
 import com.apk.claw.android.registry.RegistryClient
@@ -64,12 +66,10 @@ import com.apk.claw.android.ui.compose.theme.OctopusType
  */
 
 private val PillShape = RoundedCornerShape(50)
-private val CardShape = RoundedCornerShape(12.dp)
 private const val ACTIVE_ALPHA = 0.16f
 private val KindIconSize = 16.dp
 private val KindIconGap = 6.dp
 private val CardIconBox = 40.dp
-private val CardIconSize = 20.dp
 private val CategoryFontSize = 12.sp
 private val TagFontSize = 12.sp
 private const val COUNT_K = 1000
@@ -281,17 +281,24 @@ private fun CategoryPill(text: String, active: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun MarketItemCard(item: MarketItem, kind: MarketKind, onClick: () -> Unit) {
+    val entityKind = when (kind) {
+        MarketKind.SKILL -> EchoEntityKind.SKILL
+        MarketKind.PLUGIN -> EchoEntityKind.PLUGIN
+        MarketKind.APP -> EchoEntityKind.MINIAPP
+    }
     OctopusCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(OctopusSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier.size(CardIconBox).clip(CardShape).background(kind.tint.copy(alpha = ACTIVE_ALPHA)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(kind.icon, contentDescription = null, tint = kind.tint, modifier = Modifier.size(CardIconSize))
-            }
+            EchoGlassIconTile(
+                id = item.id,
+                name = item.name,
+                category = item.category,
+                tags = listOf(item.description),
+                kind = entityKind,
+                size = CardIconBox,
+            )
             Spacer(Modifier.size(OctopusSpacing.sm))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

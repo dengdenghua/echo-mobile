@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +38,8 @@ import com.apk.claw.android.registry.CommunitySquareApi
 import com.apk.claw.android.registry.PluginRegistryStore
 import kotlinx.coroutines.launch
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import com.apk.claw.android.ui.compose.component.EchoLoadingPanel
 import com.apk.claw.android.ui.compose.component.LoadFailedState
 import androidx.compose.ui.res.stringResource
@@ -131,6 +134,9 @@ private fun MiniAppMarketplaceScreen(onBack: () -> Unit) {
     }
 }
 
+private val MiniAppMarketIconSize = 42.dp
+private val MiniAppMarketIconGap = 12.dp
+
 @Composable
 private fun CommunityMiniAppCard(
     app: CommunityMiniApp,
@@ -140,6 +146,15 @@ private fun CommunityMiniAppCard(
 ) {
     FCard {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            EchoGlassIconTile(
+                id = app.effectiveSlug,
+                name = app.name,
+                category = app.category,
+                tags = listOf(app.description),
+                kind = EchoEntityKind.MINIAPP,
+                size = MiniAppMarketIconSize,
+            )
+            Spacer(Modifier.width(MiniAppMarketIconGap))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     app.name.ifBlank { app.effectiveSlug },

@@ -54,6 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityIconResolver
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -61,8 +64,15 @@ import kotlinx.coroutines.withContext
 // ── 卡片 / Banner 规格常量(top-level 具名:满足 MagicNumber 豁免) ──
 private const val CARD_SIZE = 140              // 卡片默认边长(dp)
 private const val CARD_CORNER = 16             // 卡片圆角(dp)
-private const val CARD_ICON_SIZE = 48          // 卡片内图标尺寸(dp)
+private const val TV_GLASS_TILE_SIZE = 52      // Liquid Glass 图标方砖尺寸(dp)
+private const val TV_RES_GLYPH_SIZE = 28       // drawable 图标在玻璃砖内尺寸(dp)
+private const val TV_GLASS_PLATE_PERCENT = 23  // Squircle 圆角比例(%)
+private const val TV_CARD_AMBIENT_ALPHA = 0.16f
+private const val TV_CARD_BASE_ALPHA = 0.90f
+private const val TV_CARD_IDLE_BORDER_ALPHA = 0.16f
+private const val TV_CARD_IDLE_BORDER_DP = 1
 private const val BANNER_HEIGHT = 200          // Banner 高度(dp)
+private val PEARL_GLYPH_TINT = Color(0xFFF7FAFF)
 private const val BANNER_AUTOPLAY_MS = 5000L   // Banner 自动轮播间隔
 private const val CARD_FOCUS_SCALE = 1.10f     // 聚焦放大倍数
 private const val CARD_FOCUS_SHADOW = 16f      // 聚焦投影高度
@@ -139,6 +149,20 @@ fun TvLauncherCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val resolvedSpec = remember(item.id, item.title, item.subtitle) {
+        val kind = when {
+            item.id.startsWith("sk") -> EchoEntityKind.SKILL
+            item.id.startsWith("sq") -> EchoEntityKind.PLUGIN
+            item.id.startsWith("ma_") -> EchoEntityKind.MINIAPP
+            else -> EchoEntityKind.APP
+        }
+        EchoEntityIconResolver.resolve(
+            id = item.id,
+            name = item.title,
+            tags = if (item.subtitle.isNotBlank()) listOf(item.subtitle) else emptyList(),
+            kind = kind,
+        )
+    }
     val scale by animateFloatAsState(
         targetValue = if (focused) CARD_FOCUS_SCALE else 1f,
         animationSpec = spring(
@@ -148,9 +172,17 @@ fun TvLauncherCard(
         label = "cardScale",
     )
     val borderWidth by animateDpAsState(
-        targetValue = if (focused) 2.dp else 0.dp,
+        targetValue = if (focused) 2.dp else TV_CARD_IDLE_BORDER_DP.dp,
         label = "cardBorder",
     )
+    val cardBgBrush = remember(resolvedSpec.tone) {
+        Brush.verticalGradient(
+            listOf(
+                resolvedSpec.tone.mid.copy(alpha = TV_CARD_AMBIENT_ALPHA),
+                Holo.Panel.copy(alpha = TV_CARD_BASE_ALPHA),
+            ),
+        )
+    }
     Box(
         modifier
             .size(CARD_SIZE.dp)
@@ -164,8 +196,12 @@ fun TvLauncherCard(
                 clip = false
             }
             .clip(RoundedCornerShape(CARD_CORNER.dp))
-            .background(Holo.Panel.copy(alpha = 0.88f))
-            .border(borderWidth, if (focused) Holo.Accent else Color.Transparent, RoundedCornerShape(CARD_CORNER.dp))
+            .background(cardBgBrush)
+            .border(
+                borderWidth,
+                if (focused) Holo.Accent else Color.White.copy(alpha = TV_CARD_IDLE_BORDER_ALPHA),
+                RoundedCornerShape(CARD_CORNER.dp),
+            )
             .clickable(onClick = onClick)
             .padding(10.dp),
     ) {
@@ -174,18 +210,31 @@ fun TvLauncherCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            when {
-                item.icon != null -> Icon(
-                    item.icon, contentDescription = null,
-                    tint = item.accentColor, modifier = Modifier.size(CARD_ICON_SIZE.dp),
-                )
-                item.iconRes != null -> Icon(
-                    painterResource(item.iconRes), contentDescription = null,
-                    tint = item.accentColor, modifier = Modifier.size(CARD_ICON_SIZE.dp),
-                )
-                else -> Icon(
-                    Icons.Filled.Apps, contentDescription = null,
-                    tint = item.accentColor, modifier = Modifier.size(CARD_ICON_SIZE.dp),
+            if (item.iconRes != null) {
+                Box(
+                    modifier = Modifier
+                        .size(TV_GLASS_TILE_SIZE.dp)
+                        .clip(RoundedCornerShape(percent = TV_GLASS_PLATE_PERCENT))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(resolvedSpec.tone.top, resolvedSpec.tone.mid, resolvedSpec.tone.bottom),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(item.iconRes),
+                        contentDescription = null,
+                        tint = PEARL_GLYPH_TINT,
+                        modifier = Modifier.size(TV_RES_GLYPH_SIZE.dp),
+                    )
+                }
+            } else {
+                EchoGlassIconTile(
+                    icon = item.icon ?: resolvedSpec.icon,
+                    tone = resolvedSpec.tone,
+                    key = item.id,
+                    size = TV_GLASS_TILE_SIZE.dp,
                 )
             }
             Spacer(Modifier.height(8.dp))

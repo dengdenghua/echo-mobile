@@ -29,8 +29,9 @@ import androidx.compose.ui.unit.sp
 import com.apk.claw.android.R
 import com.apk.claw.android.octopus_mobile.skill.PromptSkillStore
 import com.apk.claw.android.tool.ToolRegistry
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
+import com.apk.claw.android.ui.compose.component.EchoGlassSpec
 import com.apk.claw.android.ui.compose.component.ToolIcons
-import com.apk.claw.android.ui.compose.theme.OctopusShape
 import com.apk.claw.android.utils.KVUtils
 
 /**
@@ -53,26 +54,6 @@ private val CORE = setOf(
 )
 
 private val TILE_SIZE = 44.dp
-
-/** 图标格子底色:ECHO 不用颜色区分类别,统一中性 ink-muted(保留 index 参数以兼容调用点)。 */
-@Composable
-private fun accentAt(index: Int): Color {
-    val palette = listOf(FMuted)
-    return palette[(index % palette.size + palette.size) % palette.size]
-}
-
-@Composable
-private fun SkillIconTile(icon: ImageVector, accent: Color) {
-    Box(
-        modifier = Modifier
-            .size(TILE_SIZE)
-            .clip(OctopusShape.large)
-            .background(accent.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = FSub, modifier = Modifier.size(22.dp))
-    }
-}
 
 @Composable
 private fun SkillSwitch(checked: Boolean, onToggle: (Boolean) -> Unit) {
@@ -137,10 +118,9 @@ internal fun ColumnScope.SkillsContent() {
                     stringResource(R.string.skills_group_prompt_desc),
                 )
             }
-            itemsIndexed(promptSkills, key = { _, sk -> sk.id }) { index, s ->
+            itemsIndexed(promptSkills, key = { _, sk -> sk.id }) { _, s ->
                 PromptSkillCard(
-                    icon = ToolIcons.forSkill(s.name, s.description),
-                    accent = accentAt(index),
+                    spec = ToolIcons.specForSkill(s.name, s.description),
                     name = s.name,
                     desc = s.description,
                     enabled = s.enabled,
@@ -155,13 +135,12 @@ internal fun ColumnScope.SkillsContent() {
                 stringResource(R.string.skills_group_tools_desc),
             )
         }
-        itemsIndexed(tools, key = { _, tl -> tl.getName() }) { index, t ->
+        itemsIndexed(tools, key = { _, tl -> tl.getName() }) { _, t ->
             val name = t.getName()
             val core = name in CORE
             val enabled = remember(rev, name) { ToolRegistry.getInstance().isToolEnabled(name) }
             ToolCard(
-                icon = ToolIcons.forTool(name),
-                accent = accentAt(index),
+                spec = ToolIcons.specForTool(name),
                 display = runCatching { t.getDisplayName() }.getOrDefault(name),
                 rawName = name,
                 desc = runCatching { t.getDescription() }.getOrDefault(""),
@@ -175,8 +154,7 @@ internal fun ColumnScope.SkillsContent() {
 
 @Composable
 private fun PromptSkillCard(
-    icon: ImageVector,
-    accent: Color,
+    spec: EchoGlassSpec,
     name: String,
     desc: String,
     enabled: Boolean,
@@ -185,7 +163,7 @@ private fun PromptSkillCard(
 ) {
     FCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SkillIconTile(icon, accent)
+            EchoGlassIconTile(spec = spec, size = TILE_SIZE)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(name, color = FText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -211,8 +189,7 @@ private fun PromptSkillCard(
 
 @Composable
 private fun ToolCard(
-    icon: ImageVector,
-    accent: Color,
+    spec: EchoGlassSpec,
     display: String,
     rawName: String,
     desc: String,
@@ -222,7 +199,7 @@ private fun ToolCard(
 ) {
     FCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SkillIconTile(icon, accent)
+            EchoGlassIconTile(spec = spec, size = TILE_SIZE)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

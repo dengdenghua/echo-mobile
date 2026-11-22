@@ -73,6 +73,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityIconResolver
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
+import com.apk.claw.android.ui.compose.component.EchoGlassTone
 import com.apk.claw.android.ui.compose.component.EchoProgressLine
 import com.apk.claw.android.ui.compose.component.EchoProgressLineInlineWidth
 import com.apk.claw.android.ui.compose.component.LoadFailedState
@@ -112,22 +116,25 @@ private val VideoTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints
 private val WindowTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Window
 private val BrowserTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Browser
 
+private val DiscoveryHeaderIconSize = 36.dp
+private val CircleGlassIconSize = 48.dp
+
 // ── 探索页占位数据 ──
 private data class CirclePreview(
     val nameRes: Int,
     val icon: ImageVector,
-    val tint: Color,
+    val tone: EchoGlassTone,
     val members: String,
     val tagRes: Int,
 )
 
 private val sampleCircles = listOf(
-    CirclePreview(R.string.circle_ai_players, Icons.Filled.SmartToy, SkillTint, "1.2k", R.string.circle_tag_hot),
-    CirclePreview(R.string.circle_efficiency, Icons.Filled.Bolt, RoutineTint, "856", R.string.circle_tag_recommended),
-    CirclePreview(R.string.circle_digital, Icons.Filled.PhoneAndroid, WindowTint, "2.3k", R.string.circle_tag_hot),
-    CirclePreview(R.string.circle_geek, Icons.Filled.Code, MemoryTint, "634", R.string.circle_tag_new),
-    CirclePreview(R.string.circle_lazy, Icons.Filled.Weekend, CloudTint, "1.8k", R.string.circle_tag_recommended),
-    CirclePreview(R.string.circle_tv_cast, Icons.Filled.Tv, VideoTint, "421", R.string.circle_tag_new),
+    CirclePreview(R.string.circle_ai_players, Icons.Filled.SmartToy, EchoGlassTone.BRAND, "1.2k", R.string.circle_tag_hot),
+    CirclePreview(R.string.circle_efficiency, Icons.Filled.Bolt, EchoGlassTone.AMBER, "856", R.string.circle_tag_recommended),
+    CirclePreview(R.string.circle_digital, Icons.Filled.PhoneAndroid, EchoGlassTone.OCEAN, "2.3k", R.string.circle_tag_hot),
+    CirclePreview(R.string.circle_geek, Icons.Filled.Code, EchoGlassTone.GRAPHITE, "634", R.string.circle_tag_new),
+    CirclePreview(R.string.circle_lazy, Icons.Filled.Weekend, EchoGlassTone.LAGOON, "1.8k", R.string.circle_tag_recommended),
+    CirclePreview(R.string.circle_tv_cast, Icons.Filled.Tv, EchoGlassTone.CORAL, "421", R.string.circle_tag_new),
 )
 
 // AgentDiscoveryPost / 灵感发现流数据已迁至 SquareCatalog.kt（服务端 API + 缓存 + 种子回退）。
@@ -386,7 +393,11 @@ private fun AgentDiscoveryHeader(
 ) {
     val title = header?.title?.takeIf { it.isNotBlank() } ?: stringResource(R.string.agent_inspiration_plaza)
     val icon = iconKeyToVector(header?.icon ?: "AutoAwesome")
-    val tint = header?.tint ?: BrowserTint
+    val headerTone = EchoEntityIconResolver.resolve(
+        id = header?.icon,
+        name = title,
+        kind = EchoEntityKind.AGENT,
+    ).tone
     val actions = (
         header?.actions?.takeIf { it.isNotEmpty() } ?: listOf(
             DiscoveryAction("Search", "", "search", BrowserTint),
@@ -401,14 +412,12 @@ private fun AgentDiscoveryHeader(
     OctopusCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(OctopusSpacing.md)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .background(tint.copy(alpha = 0.18f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-                }
+                EchoGlassIconTile(
+                    icon = icon,
+                    tone = headerTone,
+                    key = header?.icon ?: "discovery_header",
+                    size = DiscoveryHeaderIconSize,
+                )
                 Spacer(Modifier.width(OctopusSpacing.sm))
                 Text(
                     title,
@@ -536,18 +545,12 @@ private fun CircleCard(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // 头像
-            val avatarDesc = stringResource(R.string.feat_explore_circle_avatar, stringResource(circle.nameRes))
-            Box(
-                modifier = Modifier.size(48.dp).background(circle.tint.copy(alpha = 0.16f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    circle.icon,
-                    contentDescription = avatarDesc,
-                    tint = circle.tint,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            EchoGlassIconTile(
+                icon = circle.icon,
+                tone = circle.tone,
+                key = "circle_$index",
+                size = CircleGlassIconSize,
+            )
             Spacer(Modifier.height(OctopusSpacing.sm))
             // 名称
             Text(

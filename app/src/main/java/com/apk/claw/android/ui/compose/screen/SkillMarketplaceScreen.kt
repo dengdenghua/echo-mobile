@@ -48,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import com.apk.claw.android.ui.compose.component.EchoLoadingPanel
 import com.apk.claw.android.registry.RegistryAsset
 import com.apk.claw.android.registry.RegistryClient
@@ -241,6 +243,8 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modi
     }
 }
 
+private val SkillCardIconSize = 36.dp
+
 @Composable
 private fun SkillStoreCard(
     asset: RegistryAsset,
@@ -252,7 +256,29 @@ private fun SkillStoreCard(
 ) {
     OctopusCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(OctopusSpacing.md)) {
-            Text(asset.name, color = OctopusColors.TextPrimary, fontSize = OctopusType.bodyStrong, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                EchoGlassIconTile(
+                    id = asset.slug,
+                    name = asset.name,
+                    category = asset.category,
+                    tags = listOf(asset.description),
+                    kind = EchoEntityKind.SKILL,
+                    size = SkillCardIconSize,
+                )
+                Spacer(Modifier.width(OctopusSpacing.sm))
+                Text(
+                    asset.name,
+                    color = OctopusColors.TextPrimary,
+                    fontSize = OctopusType.bodyStrong,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Spacer(Modifier.height(OctopusSpacing.xs))
             Text(asset.description, color = OctopusColors.TextMuted, fontSize = OctopusType.caption, lineHeight = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(OctopusSpacing.sm))
