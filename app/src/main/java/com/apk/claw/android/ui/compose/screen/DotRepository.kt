@@ -1,5 +1,10 @@
 package com.apk.claw.android.ui.compose.screen
 
+import com.apk.claw.android.octopus_mobile.persona.Persona
+import com.apk.claw.android.octopus_mobile.persona.PersonaStore
+import com.apk.claw.android.tentacle.EcosystemSyncCatalog
+import com.apk.claw.android.tentacle.EcosystemSyncSnapshot
+import com.apk.claw.android.tentacle.EcosystemSyncStore
 import com.apk.claw.android.utils.KVUtils
 import com.apk.claw.android.utils.OctoHttp
 import com.google.gson.Gson
@@ -108,15 +113,63 @@ internal object DotRepository {
     suspend fun readTask(id: String, connection: Connection) = taskRequest("/api/mobile/tasks/$id", connection)
     suspend fun cancelTask(id: String, connection: Connection) = taskRequest("/api/mobile/tasks/$id/cancel", connection, "{}")
 
-    fun taskBody(member: DotMember, sessionId: String, history: List<GhostChatMessage>, environment: DotEnvironment): com.google.gson.JsonObject {
+    /** Fetch unified host engines + roles catalog (falls back to legacy /api/agents). */
+    suspend fun fetchSyncBootstrap(environment: DotEnvironment = DotEnvironmentStore.selected): EcosystemSyncSnapshot = withContext(Dispatchers.IO) {
+        if (environment == DotEnvironment.PHONE) {
+            return@withContext EcosystemSyncSnapshot(hostId = environment.id)
+        }
+        val raw = runCatching {
+            execute(request("/api/sync/bootstrap?include_visuals=false", environment).get().build(), roster = true)
+        }.getOrNull()
+        if (raw != null) {
+            val parsed = JsonParser.parseString(raw).asJsonObject
+            val snapshot = EcosystemSyncCatalog.parseBootstrap(parsed, hostId = environment.id)
+            EcosystemSyncStore.saveSnapshot(environment.id, raw, snapshot)
+            return@withContext snapshot
+        }
+        val agentsRaw = execute(request("/api/agents?include_visuals=false", environment).get().build(), roster = true)
+        val parsed = JsonParser.parseString(agentsRaw)
+        val wrapper = com.google.gson.JsonObject().apply {
+            add("roles", if (parsed.isJsonArray) parsed.asJsonArray else parsed.asJsonObject.getAsJsonArray("agents"))
+        }
+        val (_, roles) = EcosystemSyncCatalog.parseRoleCatalog(wrapper)
+        EcosystemSyncSnapshot(hostId = environment.id, roles = roles).also {
+            EcosystemSyncStore.saveSnapshot(environment.id, "", it)
+        }
+    }
+
+    /** Push a mobile local persona card to the connected host's ``POST /api/agents`` registry. */
+    suspend fun pushPersonaToHost(persona: Persona, environment: DotEnvironment = DotEnvironmentStore.selected) = withContext(Dispatchers.IO) {
+        require(environment != DotEnvironment.PHONE) { "Phone personas stay local unless a host is selected" }
+        val bodyJson = PersonaStore.buildHostAgentCreateBody(persona).toString()
+        execute(request("/api/agents", environment).post(bodyJson.toRequestBody(jsonType)).build())
+    }
+
+    fun taskBody(
+        member: DotMember,
+        sessionId: String,
+        history: List<GhostChatMessage>,
+        environment: DotEnvironment,
+        executionEngine: String? = null,
+    ): com.google.gson.JsonObject {
         val host = UUID.nameUUIDFromBytes(DotEnvironmentStore.address(environment).trim().trimEnd('/').toByteArray())
         val key = "dot_runtime_conversation_${environment.id}_${host}_$sessionId"
         val conversationId = KVUtils.getString(key, "").ifBlank { UUID.randomUUID().toString().also { KVUtils.putString(key, it) } }
+        val chosenEngine = executionEngine?.trim().orEmpty().ifBlank { EcosystemSyncStore.selectedEngine(environment.id) }
+        val contextMap = buildMap<String, Any> {
+            put("agent", member.agentId)
+            put("page_agent_memory_mode", "write_allowed")
+            put("interaction_mode", "chat")
+            if (chosenEngine.isNotBlank() && chosenEngine != "auto") {
+                put("execution_engine", chosenEngine)
+                put("execution_engine_preference", chosenEngine)
+            }
+        }
         return gson.toJsonTree(mapOf(
             "request_id" to UUID.randomUUID().toString(),
             "model" to "echo-ai", "agent" to member.agentId, "conversation_id" to conversationId,
             "messages" to history.takeLast(24).map { mapOf("role" to it.role, "content" to it.text) },
-            "context" to mapOf("agent" to member.agentId, "page_agent_memory_mode" to "write_allowed", "interaction_mode" to "chat"),
+            "context" to contextMap,
             "stream" to false,
         )).asJsonObject
     }

@@ -18,4 +18,10 @@
     <string name="continuity_risk_label">Risk: %1$s</string>
     <string name="continuity_approve_action">Approve</string>
     <string name="continuity_deny_action">Deny</string>
+
+    <string name="personas_sync_host">Sync host roles</string>
+    <string name="personas_synced_badge">Host synced</string>
+    <string name="personas_sync_result">Synced %1$d roles and %2$d engines</string>
+    <string name="personas_sync_no_host">Switch to a paired desktop/hub environment first to sync</string>
+    <string name="personas_sync_failed">Host sync failed: %1$s</string>
 </resources>

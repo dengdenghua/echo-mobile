@@ -73,6 +73,8 @@ import com.apk.claw.android.appViewModel
 import com.apk.claw.android.tentacle.ContinuityItem
 import com.apk.claw.android.tentacle.ContinuityRelay
 import com.apk.claw.android.tentacle.ContinuitySnapshot
+import com.apk.claw.android.tentacle.EcosystemSyncCatalog
+import com.apk.claw.android.tentacle.EcosystemSyncStore
 import com.apk.claw.android.ui.compose.component.EchoButtonBusyLine
 import com.apk.claw.android.ui.compose.component.EchoLoadingPanel
 import com.apk.claw.android.ui.compose.component.EchoProgressLine
@@ -191,6 +193,11 @@ private class TaskWorkspaceState(private val context: Context) {
             continuity = runCatching {
                 ContinuityRelay.parseSnapshot(client.taskWorkspace("continuity_snapshot"))
             }.getOrElse { ContinuitySnapshot.EMPTY }
+            runCatching {
+                val rawBootstrap = client.taskWorkspace("sync_bootstrap")
+                val parsed = EcosystemSyncCatalog.parseBootstrap(rawBootstrap, hostId = "hub")
+                EcosystemSyncStore.saveSnapshot("hub", rawBootstrap.toString(), parsed)
+            }
             loadError = ""
         } catch (timeout: TimeoutCancellationException) {
             XLog.e("DeviceTasks", "Task workspace polling timed out", timeout)

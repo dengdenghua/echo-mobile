@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -41,6 +42,10 @@ import com.apk.claw.android.R
 import com.apk.claw.android.octopus_mobile.persona.Persona
 import com.apk.claw.android.octopus_mobile.persona.PersonaPromptBuilder
 import com.apk.claw.android.octopus_mobile.persona.PersonaStore
+import com.apk.claw.android.ui.compose.screen.DotEnvironment
+import com.apk.claw.android.ui.compose.screen.DotEnvironmentStore
+import com.apk.claw.android.ui.compose.screen.DotRepository
+import kotlinx.coroutines.launch
 import com.apk.claw.android.ui.compose.theme.OctopusBackground
 import com.apk.claw.android.ui.compose.theme.OctopusColors
 import com.apk.claw.android.ui.compose.theme.OctopusShape
@@ -63,12 +68,15 @@ class PersonasActivity : ComponentActivity() {
 @Composable
 private fun PersonasScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var rev by remember { mutableStateOf(0) }
     val items = remember(rev) { PersonaStore.list(ctx) }
     val activeId = remember(rev) { PersonaStore.getActive(ctx) }
     var editing by remember { mutableStateOf<Persona?>(null) }
     var adding by remember { mutableStateOf(false) }
     var exporting: Persona? by remember { mutableStateOf(null) }
+    var syncing by remember { mutableStateOf(false) }
+    var syncNotice by remember { mutableStateOf("") }
     fun refresh() { rev++ }
 
     // 导入文件 launcher
@@ -104,6 +112,31 @@ private fun PersonasScreen(onBack: () -> Unit) {
         title = stringResource(R.string.settings_personas_title),
         onBack = onBack,
         action = {
+            IconButton(
+                enabled = !syncing,
+                onClick = {
+                    val env = DotEnvironmentStore.selected
+                    if (env == DotEnvironment.PHONE) {
+                        syncNotice = ctx.getString(R.string.personas_sync_no_host)
+                    } else {
+                        syncing = true
+                        syncNotice = ""
+                        scope.launch {
+                            runCatching {
+                                val snapshot = DotRepository.fetchSyncBootstrap(env)
+                                val count = PersonaStore.syncHostRoles(ctx, env.id, snapshot.roles)
+                                syncNotice = ctx.getString(R.string.personas_sync_result, count, snapshot.engines.size)
+                                refresh()
+                            }.onFailure { err ->
+                                syncNotice = ctx.getString(R.string.personas_sync_failed, err.message ?: "error")
+                            }
+                            syncing = false
+                        }
+                    }
+                },
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.personas_sync_host), tint = FText)
+            }
             IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
                 Icon(Icons.Filled.Upload, contentDescription = stringResource(R.string.personas_import), tint = FText)
             }
@@ -132,6 +165,10 @@ private fun PersonasScreen(onBack: () -> Unit) {
                             ?: stringResource(R.string.personas_none_active)
                         Text(stringResource(R.string.personas_active_now, activeName),
                             color = FPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        if (syncNotice.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(syncNotice, color = FSub, fontSize = 11.sp)
+                        }
                     }
                 }
                 items(items, key = { it.id }) { p ->
@@ -221,6 +258,14 @@ private fun PersonaCard(
                         if (persona.isBuiltin) {
                             Spacer(Modifier.width(6.dp))
                             FPill(stringResource(R.string.personas_builtin), FSub)
+                        }
+                        if (persona.isHostSynced) {
+                            Spacer(Modifier.width(6.dp))
+                            FPill(stringResource(R.string.personas_synced_badge), FPrimary)
+                        }
+                        if (persona.defaultEngine.isNotBlank() && persona.defaultEngine != "auto") {
+                            Spacer(Modifier.width(6.dp))
+                            FPill(persona.defaultEngine, FSub)
                         }
                         if (isActive) {
                             Spacer(Modifier.width(6.dp))

@@ -3,6 +3,7 @@ package com.apk.claw.android.octopus_mobile.persona
 import android.content.Context
 import androidx.annotation.StringRes
 import com.apk.claw.android.R
+import com.apk.claw.android.tentacle.SyncedRole
 import com.apk.claw.android.utils.KVUtils
 import org.json.JSONArray
 import org.json.JSONObject
@@ -34,7 +35,15 @@ data class Persona(
     val isBuiltin: Boolean,
     /** 创建时间 */
     val createdAt: Long,
+    /** 来源标识（``"local"`` 或 ``"host:<hostId>"``） */
+    val source: String = SOURCE_LOCAL,
+    /** 来自远程主机时的 Agent ID */
+    val remoteAgentId: String = "",
+    /** 绑定的默认执行引擎（``"auto"`` / ``"codex"`` / ``"dsh"`` / ``"gemini"`` 等） */
+    val defaultEngine: String = "",
 ) {
+    val isHostSynced: Boolean get() = source.startsWith(SOURCE_HOST_PREFIX)
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
         put("name", name)
@@ -44,6 +53,9 @@ data class Persona(
         put("styleHint", styleHint)
         put("isBuiltin", isBuiltin)
         put("createdAt", createdAt)
+        if (source != SOURCE_LOCAL) put("source", source)
+        if (remoteAgentId.isNotBlank()) put("remoteAgentId", remoteAgentId)
+        if (defaultEngine.isNotBlank()) put("defaultEngine", defaultEngine)
     }
 
     /** 列表、消息前缀里用的称呼。头像不再是 emoji，所以就是名字。 */
@@ -61,6 +73,9 @@ data class Persona(
             greeting == other.greeting && styleHint == other.styleHint
 
     companion object {
+        const val SOURCE_LOCAL = "local"
+        const val SOURCE_HOST_PREFIX = "host:"
+
         fun fromJson(json: JSONObject): Persona = Persona(
             id = json.optString("id", UUID.randomUUID().toString()),
             name = json.optString("name", "未命名"),
@@ -70,6 +85,9 @@ data class Persona(
             styleHint = json.optString("styleHint", ""),
             isBuiltin = json.optBoolean("isBuiltin", false),
             createdAt = json.optLong("createdAt", System.currentTimeMillis()),
+            source = json.optString("source", SOURCE_LOCAL).ifBlank { SOURCE_LOCAL },
+            remoteAgentId = json.optString("remoteAgentId", ""),
+            defaultEngine = json.optString("defaultEngine", ""),
         )
     }
 }
@@ -433,6 +451,71 @@ object PersonaStore {
         }
         KVUtils.putString(KEY_LIST, arr.toString())
         cache = list.toMutableList()
+    }
+
+    /** Pure host-role merge helper (safe to run & verify on JVM without Android Context). */
+    internal fun mergeHostRoles(
+        existing: List<Persona>,
+        hostId: String,
+        roles: List<SyncedRole>,
+        nowMs: Long = System.currentTimeMillis(),
+    ): List<Persona> {
+        val sourceKey = Persona.SOURCE_HOST_PREFIX + hostId
+        val kept = existing.filter { it.source != sourceKey }
+        val existingById = existing.filter { it.source == sourceKey }.associateBy { it.id }
+        val synced = roles.map { role ->
+            val cardId = "$sourceKey:${role.id}"
+            val prev = existingById[cardId]
+            Persona(
+                id = cardId,
+                name = role.displayName.ifBlank { role.name },
+                avatar = role.icon,
+                systemPrompt = role.systemPrompt.ifBlank { role.description },
+                greeting = role.greeting,
+                styleHint = role.styleHint,
+                isBuiltin = false,
+                createdAt = prev?.createdAt ?: nowMs,
+                source = sourceKey,
+                remoteAgentId = role.id,
+                defaultEngine = role.defaultEngine,
+            )
+        }
+        return kept + synced
+    }
+
+    /** Upsert roles synced from a remote host while keeping local/builtin personas untouched. */
+    fun syncHostRoles(context: Context, hostId: String, roles: List<SyncedRole>): Int {
+        val cleanHost = hostId.trim().ifBlank { "default" }
+        val list = stored()
+        val sourceKey = Persona.SOURCE_HOST_PREFIX + cleanHost
+        val mergedPersonas = mergeHostRoles(list.map { it.persona }, cleanHost, roles)
+        val mergedIds = mergedPersonas.map { it.id }.toSet()
+        val oldFollowMap = list.associate { it.persona.id to it.followsDefault }
+        val nextStored = mergedPersonas.map { persona ->
+            Stored(persona, oldFollowMap[persona.id] ?: false)
+        }
+        persist(nextStored)
+        val activeId = getActive(context)
+        if (activeId != null && activeId.startsWith("$sourceKey:") && activeId !in mergedIds) {
+            setActive(context, ECHO_ID)
+        }
+        return roles.size
+    }
+
+    /** Build payload compatible with ``POST /api/agents`` to publish a local persona to the host. */
+    fun buildHostAgentCreateBody(persona: Persona): JSONObject {
+        val rawSlug = persona.id
+            .lowercase()
+            .replace(Regex("[^a-z0-9_-]"), "-")
+            .trim('-')
+            .take(40)
+        val safeName = if (rawSlug.length >= 2 && rawSlug[0].isLetterOrDigit()) rawSlug else "mobile-persona"
+        return JSONObject().apply {
+            put("name", safeName)
+            put("display_name", persona.name)
+            put("description", persona.styleHint.ifBlank { persona.name })
+            put("soul", persona.systemPrompt)
+        }
     }
 }
 
