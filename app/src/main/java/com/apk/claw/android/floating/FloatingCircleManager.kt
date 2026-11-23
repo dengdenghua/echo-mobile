@@ -55,11 +55,15 @@ object FloatingCircleManager {
     private var voiceInput: VoiceInput? = null
 
     private val cSuccess = Color.parseColor("#6FE3F0")
+    private val cWarning = Color.parseColor("#C39A50")
     private val cError = Color.parseColor("#FF6B78")
     private val cPrimary = Color.parseColor("#6FE3F0")
     private val cDanger = Color.parseColor("#C42638")
     private val cBg = Color.parseColor("#171A1F")
     private val cText = Color.parseColor("#EEF1F4")
+
+    @Volatile
+    private var companionSnapshot: FloatingCompanionSnapshot? = null
 
     private fun dp(v: Int): Int = (v * android.content.res.Resources.getSystem().displayMetrics.density).toInt()
 
@@ -117,8 +121,24 @@ object FloatingCircleManager {
         main.post {
             val view = EasyFloat.getFloatView(TAG) ?: return@post
             view.background = ringDrawable(a11yRingColor())
+            companionSnapshot?.statusBadge?.takeIf { it.isNotBlank() }?.let {
+                view.contentDescription = it
+            }
         }
     }
+
+    /** 同步多端角色、执行引擎与跨设备待确认状态到悬浮助手球。 */
+    fun updateCompanionState(snapshot: FloatingCompanionSnapshot) {
+        companionSnapshot = snapshot
+        if (listening) return
+        main.post {
+            val view = EasyFloat.getFloatView(TAG) ?: return@post
+            view.background = ringDrawable(a11yRingColor())
+            view.contentDescription = snapshot.statusBadge
+        }
+    }
+
+    fun currentCompanionState(): FloatingCompanionSnapshot? = companionSnapshot
 
     fun showTaskNotify(taskText: String, channel: Channel) {
         LiveControlOverlay.show("📨 " + taskText.take(40)) { cancelRunning() }
@@ -139,8 +159,12 @@ object FloatingCircleManager {
         listening = false
     }
 
-    /** 无障碍状态环颜色:core 青=开、breach 红=关。 */
-    private fun a11yRingColor(): Int = if (ClawAccessibilityService.isRunning()) cSuccess else cError
+    /** 状态环颜色：无障碍未开=红，跨设备待确认=琥珀橙，就绪=青。 */
+    private fun a11yRingColor(): Int = when {
+        !ClawAccessibilityService.isRunning() -> cError
+        companionSnapshot?.ringTone == FloatingRingTone.ATTENTION -> cWarning
+        else -> cSuccess
+    }
 
     /** 圆形状态环(深底兜底 + 状态色描边),头像叠在内层。 */
     private fun ringDrawable(ringColor: Int): GradientDrawable = GradientDrawable().apply {
@@ -168,6 +192,9 @@ object FloatingCircleManager {
             layoutParams = FrameLayout.LayoutParams(dp(56), dp(56))
             background = ringDrawable(a11yRingColor())
             elevation = dp(6).toFloat()
+            companionSnapshot?.statusBadge?.takeIf { it.isNotBlank() }?.let {
+                contentDescription = it
+            }
 
             addView(buildAvatarView(app, dp(AVATAR_SIZE_DP)).apply {
                 layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT).apply {

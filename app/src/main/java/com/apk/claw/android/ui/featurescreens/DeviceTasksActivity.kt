@@ -70,6 +70,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.apk.claw.android.R
 import com.apk.claw.android.appViewModel
+import com.apk.claw.android.floating.FloatingCircleManager
+import com.apk.claw.android.floating.FloatingCompanionProjector
+import com.apk.claw.android.octopus_mobile.persona.PersonaStore
+import com.apk.claw.android.service.ClawAccessibilityService
 import com.apk.claw.android.tentacle.ContinuityItem
 import com.apk.claw.android.tentacle.ContinuityRelay
 import com.apk.claw.android.tentacle.ContinuitySnapshot
@@ -198,6 +202,18 @@ private class TaskWorkspaceState(private val context: Context) {
                 val parsed = EcosystemSyncCatalog.parseBootstrap(rawBootstrap, hostId = "hub")
                 EcosystemSyncStore.saveSnapshot("hub", rawBootstrap.toString(), parsed)
             }
+            val activePersonaName = runCatching {
+                PersonaStore.getActivePersona(context)?.name
+            }.getOrNull().orEmpty()
+            FloatingCircleManager.updateCompanionState(
+                FloatingCompanionProjector.project(
+                    a11yRunning = ClawAccessibilityService.isRunning(),
+                    personaName = activePersonaName,
+                    engineId = EcosystemSyncStore.selectedEngine("hub"),
+                    pendingApprovalCount = continuity.pendingApprovals.size,
+                    firstApprovalTitle = continuity.pendingApprovals.firstOrNull()?.title.orEmpty(),
+                ),
+            )
             loadError = ""
         } catch (timeout: TimeoutCancellationException) {
             XLog.e("DeviceTasks", "Task workspace polling timed out", timeout)
