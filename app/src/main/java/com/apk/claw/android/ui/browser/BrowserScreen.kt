@@ -85,7 +85,9 @@ import com.apk.claw.android.ui.compose.theme.OctopusShape
 import com.apk.claw.android.ui.compose.theme.OctopusSpacing
 import com.apk.claw.android.ui.featurescreens.UserscriptStoreActivity
 import com.apk.claw.android.utils.KVUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 private const val TAG = "BrowserScreen"
@@ -113,7 +115,13 @@ fun BrowserScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val syncScope = rememberCoroutineScope()
 
-    val engine = remember { BrowserEngineFactory.selectBest(context) }
+    var engine by remember { mutableStateOf<BrowserEngine?>(null) }
+    val ensureEngine: () -> BrowserEngine = {
+        engine ?: BrowserEngineFactory.selectBest(context).also { created ->
+            engine = created
+            ToolRegistry.setBrowserEngine(created)
+        }
+    }
 
     var pageState by remember { mutableStateOf<BrowserPage>(if (initialUrl.isNullOrEmpty()) BrowserPage.Home else BrowserPage.Webview) }
     var urlText by rememberSaveable { mutableStateOf("") }
@@ -144,32 +152,33 @@ fun BrowserScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> engine.onPause()
-                Lifecycle.Event.ON_RESUME -> engine.onResume()
+                Lifecycle.Event.ON_PAUSE -> engine?.onPause()
+                Lifecycle.Event.ON_RESUME -> engine?.onResume()
                 else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            engine.destroy()
+            val created = engine
+            created?.destroy()
             tts.value?.stop()
             tts.value?.shutdown()
             tts.value = null
-            ToolRegistry.clearBrowserEngine()
+            if (created != null) ToolRegistry.clearBrowserEngine()
         }
     }
 
-    LaunchedEffect(engine) {
-        ToolRegistry.setBrowserEngine(engine)
+    LaunchedEffect(Unit) {
         BrowserTabsStore.ensureAtLeastOne(context.getString(R.string.browser_new_tab))
         // 把 UserscriptStore 已安装脚本同步进 BrowserPluginHost，确保浏览器加载页面时按最新列表注入
-        runCatching { UserscriptStore.syncToPluginHost(context) }
+        withContext(Dispatchers.IO) { runCatching { UserscriptStore.syncToPluginHost(context) } }
     }
 
     LaunchedEffect(engine, lifecycleOwner) {
+        val activeEngine = engine ?: return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            engine.events().collect { event ->
+            activeEngine.events().collect { event ->
                 when (event) {
                     is EngineEvent.PageStarted -> {
                         isLoading = true
@@ -219,7 +228,7 @@ fun BrowserScreen(
 
     LaunchedEffect(initialUrl) {
         if (!initialUrl.isNullOrEmpty()) {
-            navigateTo(engine, initialUrl) { navUrl ->
+            navigateTo(ensureEngine(), initialUrl) { navUrl ->
                 urlText = SearchEngines.extractQuery(navUrl) ?: navUrl
             }
             pageState = BrowserPage.Webview
@@ -235,7 +244,7 @@ fun BrowserScreen(
         }
         urlText = SearchEngines.extractQuery(url) ?: url
         currentUrl = url
-        engine.navigate(url)
+        ensureEngine().navigate(url)
     }
 
     val submitHome: (String) -> Unit = { input ->
@@ -279,18 +288,24 @@ fun BrowserScreen(
         }
     }
 
+    val goBackInWebview: () -> Unit = goBack@{
+        val cur = engine ?: run {
+            pageState = BrowserPage.Home
+            return@goBack
+        }
+        cur.evaluateJs("window.history.length") { len ->
+            val n = len?.trim()?.trim('"')?.toIntOrNull() ?: 1
+            if (n > 1) cur.evaluateJs("window.history.back()")
+            else pageState = BrowserPage.Home
+        }
+    }
+
     BackHandler {
         when (pageState) {
             is BrowserPage.Home -> onClose()
             is BrowserPage.Search -> pageState = BrowserPage.Home
             is BrowserPage.Result -> pageState = BrowserPage.Home
-            is BrowserPage.Webview -> {
-                engine.evaluateJs("window.history.length") { len ->
-                    val n = len?.trim()?.trim('"')?.toIntOrNull() ?: 1
-                    if (n > 1) engine.evaluateJs("window.history.back()")
-                    else pageState = BrowserPage.Home
-                }
-            }
+            is BrowserPage.Webview -> goBackInWebview()
         }
     }
 
@@ -299,7 +314,7 @@ fun BrowserScreen(
 
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).statusBarsPadding()) {
-                BrowserWebViewContainer(engine = engine)
+                engine?.let { BrowserWebViewContainer(engine = it) }
 
                 when (pageState) {
                     is BrowserPage.Home -> BrowserHomeOverlay(
@@ -345,23 +360,22 @@ fun BrowserScreen(
                     onAddressClick = { addressExpanded = true },
                     onAddressDismiss = { addressExpanded = false },
                     isLoading = isLoading,
-                    onBack = {
-                        engine.evaluateJs("window.history.length") { len ->
-                            val n = len?.trim()?.trim('"')?.toIntOrNull() ?: 1
-                            if (n > 1) engine.evaluateJs("window.history.back()")
-                            else pageState = BrowserPage.Home
-                        }
-                    },
+                    onBack = goBackInWebview,
                     onBackLongPress = { showTimeline = true },
-                    onReader = {
-                        engine.evaluateJs("document.body.innerText") { result ->
+                    onReader = onReader@{
+                        val cur = engine ?: run {
+                            readerText = ""
+                            showReader = true
+                            return@onReader
+                        }
+                        cur.evaluateJs("document.body.innerText") { result ->
                             val text = result?.trim('"')?.replace("\\n", "\n") ?: ""
                             readerText = text
                             showReader = true
                         }
                     },
                     onRefresh = {
-                        if (isLoading) engine.evaluateJs("window.stop()") else engine.navigate(currentUrl)
+                        if (isLoading) engine?.evaluateJs("window.stop()") else ensureEngine().navigate(currentUrl)
                     },
                     onMenu = { showMenu = true },
                     onSubmit = {
@@ -396,7 +410,7 @@ fun BrowserScreen(
                 ) {
                     // 后退
                     BrowserCapsuleButton(
-                        onClick = { engine.evaluateJs("window.history.back()") },
+                        onClick = { engine?.evaluateJs("window.history.back()") },
                         modifier = Modifier.size(40.dp),
                     ) {
                         Icon(
@@ -489,17 +503,17 @@ fun BrowserScreen(
                     } else {
                         "(function(){var s=document.documentElement.style;s.filter='none';})()"
                     }
-                    engine.evaluateJs(js)
+                    engine?.evaluateJs(js)
                 },
                 onTranslate = {
                     val translateUrl = "https://translate.google.com/translate?sl=auto&tl=zh-CN&u=" + Uri.encode(currentUrl)
-                    engine.navigate(translateUrl)
+                    ensureEngine().navigate(translateUrl)
                 },
                 onBookmarks = { showBookmark = true },
                 onToggleDesktop = {
                     val newMode = !KVUtils.getBrowserDesktopMode()
                     KVUtils.setBrowserDesktopMode(newMode)
-                    engine.navigate(currentUrl)
+                    if (currentUrl.isNotBlank()) ensureEngine().navigate(currentUrl)
                     Toast.makeText(context, if (newMode) context.getString(R.string.browser_desktop_mode_on) else context.getString(R.string.browser_desktop_mode_off), Toast.LENGTH_SHORT).show()
                 },
                 onToggleStealth = {
@@ -518,7 +532,7 @@ fun BrowserScreen(
                     }
                     stealthEnabled = newEnabled
                     // 重新加载当前页以应用新 UA + stealth JS(WebView UA 只在下次加载生效)。
-                    if (currentUrl.startsWith("http")) engine.navigate(currentUrl)
+                    if (currentUrl.startsWith("http")) ensureEngine().navigate(currentUrl)
                 },
                 onCloudSync = {
                     if (!BrowserSync.isReady()) {
@@ -611,11 +625,12 @@ fun BrowserScreen(
         }
 
         if (showAi) {
+            val activeEngine = ensureEngine()
             BrowserAiSheet(
-                engine = engine,
+                engine = activeEngine,
                 onDismiss = { showAi = false },
                 onRunAi = { question, onAnswer ->
-                    runAi(context, engine, question, onAnswer)
+                    runAi(context, activeEngine, question, onAnswer)
                 },
                 onRunAgent = { task ->
                     showAi = false
@@ -873,8 +888,10 @@ private fun BrowserHomeOverlay(
 @Composable
 private fun StartEngineRow(selectedId: String, onSelect: (String) -> Unit) {
     val description = stringResource(R.string.browser_engine_chip_description)
-    val choices = SearchEngines.ALL.map { it.id to it.label } +
-        (SearchEngines.AI_ID to stringResource(R.string.browser_engine_ask_ai))
+    val baiduLabel = stringResource(R.string.browser_engine_baidu)
+    val choices = SearchEngines.ALL.map {
+        it.id to (if (it.id == "baidu") baiduLabel else it.label)
+    } + (SearchEngines.AI_ID to stringResource(R.string.browser_engine_ask_ai))
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.sm, Alignment.CenterHorizontally),
@@ -910,6 +927,7 @@ private fun StartEngineRow(selectedId: String, onSelect: (String) -> Unit) {
 /** 常用网站: the desktop start page's site tiles, four to a row. */
 @Composable
 private fun StartSiteGrid(sites: List<CommonSiteItem>, onOpen: (String) -> Unit) {
+    val qwenLabel = stringResource(R.string.common_site_qwen)
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(OctopusSpacing.sm),
@@ -926,8 +944,13 @@ private fun StartSiteGrid(sites: List<CommonSiteItem>, onOpen: (String) -> Unit)
                 horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.sm),
             ) {
                 row.forEach { site ->
+                    val displayTitle = if (site.title == "通义千问" || site.url.contains("tongyi.aliyun.com")) {
+                        qwenLabel
+                    } else {
+                        site.title
+                    }
                     CommonSiteTile(
-                        title = site.title,
+                        title = displayTitle,
                         url = site.url,
                         onClick = { onOpen(site.url) },
                         modifier = Modifier.weight(1f),
@@ -1184,7 +1207,13 @@ private fun BrowserSearchOverlay(
  */
 @Composable
 private fun EngineGlyph(engineId: String, modifier: Modifier = Modifier, selected: Boolean = false) {
-    val tag = remember(engineId) { if (SearchEngines.isAi(engineId)) "AI" else SearchEngines.byId(engineId).tag }
+    val resolved = remember(engineId) { SearchEngines.byId(engineId) }
+    val baiduTag = stringResource(R.string.browser_engine_baidu_tag)
+    val tag = when {
+        SearchEngines.isAi(engineId) -> "AI"
+        resolved.id == "baidu" -> baiduTag
+        else -> resolved.tag
+    }
     Box(
         modifier = modifier
             .size(24.dp)
@@ -1229,8 +1258,10 @@ private fun SearchEngineSheet(
                 color = OctopusColors.TextMuted,
                 modifier = Modifier.padding(bottom = OctopusSpacing.md),
             )
-            val choices = SearchEngines.ALL.map { it.id to it.label } +
-                (SearchEngines.AI_ID to stringResource(R.string.browser_engine_ask_ai))
+            val baiduLabel = stringResource(R.string.browser_engine_baidu)
+            val choices = SearchEngines.ALL.map {
+                it.id to (if (it.id == "baidu") baiduLabel else it.label)
+            } + (SearchEngines.AI_ID to stringResource(R.string.browser_engine_ask_ai))
             choices.forEach { (id, label) ->
                 val selected = if (id == SearchEngines.AI_ID) SearchEngines.isAi(currentId) else id == currentId
                 Row(

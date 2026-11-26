@@ -68,13 +68,21 @@ class MiniAppListActivity : ComponentActivity() {
 @Composable
 private fun MiniAppListScreen(onBack: () -> Unit) {
     FeatureScaffold(
-        title = "小程序",
+        title = stringResource(R.string.hub_tab_apps),
         onBack = onBack,
         action = { MiniAppMarketAction() },
     ) {
         MiniAppListContent()
     }
 }
+
+@Composable
+private fun localizedMiniAppText(m: PluginManifest): Pair<String, String> =
+    if (m.id == "demo-clock") {
+        stringResource(R.string.demo_miniapp_ip_name) to stringResource(R.string.demo_miniapp_ip_desc)
+    } else {
+        m.name.ifBlank { m.id } to m.description
+    }
 
 /** 已安装的应用(小程序)列表。独立页和 Hub 的「应用」标签共用。 */
 @Composable
@@ -163,8 +171,8 @@ private fun MiniAppCard(
             Column(modifier = Modifier.padding(top = 12.dp)) {
                 MiniAppDeclaredCaps(m)
                 m.allowDevice.forEach { cap ->
-                    MiniAppCapabilitySwitch(
-                        cap = cap,
+                    MiniAppPermissionSwitch(
+                        label = "设备能力: $cap",
                         granted = grantState[cap] ?: false,
                         onToggle = { on ->
                             if (on) PermissionGate.grant(m.id, cap)
@@ -174,7 +182,8 @@ private fun MiniAppCard(
                     )
                 }
                 if (m.allowPay) {
-                    MiniAppPaySwitch(
+                    MiniAppPermissionSwitch(
+                        label = "积分支付",
                         granted = grantState["pay"] ?: false,
                         onToggle = { on ->
                             if (on) PermissionGate.grant(m.id, "pay")
@@ -195,22 +204,23 @@ private val MiniAppListIconGap = 12.dp
 
 @Composable
 private fun MiniAppCardHeader(m: PluginManifest, expanded: Boolean, onToggleExpand: () -> Unit) {
+    val (displayName, displayDesc) = localizedMiniAppText(m)
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleExpand),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         EchoGlassIconTile(
             id = m.id,
-            name = m.name,
-            tags = listOf(m.description),
+            name = displayName,
+            tags = listOf(displayDesc),
             kind = EchoEntityKind.MINIAPP,
             size = MiniAppListIconSize,
         )
         Spacer(Modifier.width(MiniAppListIconGap))
         Column(modifier = Modifier.weight(1f)) {
-            Text(m.name.ifBlank { m.id }, color = FText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            if (m.description.isNotBlank()) {
-                Text(m.description, color = FMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(displayName, color = FText, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            if (displayDesc.isNotBlank()) {
+                Text(displayDesc, color = FMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
             }
         }
         Icon(
@@ -235,23 +245,8 @@ private fun MiniAppDeclaredCaps(m: PluginManifest) {
 }
 
 @Composable
-private fun MiniAppCapabilitySwitch(cap: String, granted: Boolean, onToggle: (Boolean) -> Unit) {
-    PermRow(label = "设备能力: $cap") {
-        Switch(
-            checked = granted,
-            onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = FPrimary,
-                checkedTrackColor = FPrimary.copy(alpha = 0.3f),
-            ),
-            modifier = Modifier.scale(0.8f)
-        )
-    }
-}
-
-@Composable
-private fun MiniAppPaySwitch(granted: Boolean, onToggle: (Boolean) -> Unit) {
-    PermRow(label = "积分支付") {
+private fun MiniAppPermissionSwitch(label: String, granted: Boolean, onToggle: (Boolean) -> Unit) {
+    PermRow(label = label) {
         Switch(
             checked = granted,
             onCheckedChange = onToggle,

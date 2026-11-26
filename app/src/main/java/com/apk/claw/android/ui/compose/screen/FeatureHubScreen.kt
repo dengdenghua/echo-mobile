@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -41,7 +42,6 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SmartToy
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material.icons.filled.Whatshot
@@ -352,13 +352,13 @@ private fun ExploreTab(
 /** topic key → 本地化标签文案（远端 label 留空时兜底）。 */
 @Composable
 private fun topicLabel(key: String): String = when (key.trim().lowercase()) {
-    "recommend" -> stringResource(R.string.agent_square_tab_recommend)
+    "recommend" -> stringResource(R.string.market_category_all)
     "automation" -> stringResource(R.string.agent_topic_automation)
     "efficiency" -> stringResource(R.string.agent_topic_efficiency)
     "life", "lifestyle" -> stringResource(R.string.agent_topic_life)
     "learning" -> stringResource(R.string.agent_topic_learning)
     "device" -> stringResource(R.string.agent_topic_device)
-    else -> stringResource(R.string.agent_square_tab_recommend)
+    else -> stringResource(R.string.market_category_all)
 }
 
 /** icon key → ImageVector（远端下发 key，App 端映射；未知 key 用 AutoAwesome 兜底）。 */
@@ -368,7 +368,7 @@ private fun iconKeyToVector(key: String): ImageVector = when (key.trim().lowerca
     "add" -> Icons.Filled.Add
     "autoawesome" -> Icons.Filled.AutoAwesome
     "bolt" -> Icons.Filled.Bolt
-    "trendingup" -> Icons.Filled.TrendingUp
+    "trendingup" -> Icons.AutoMirrored.Filled.TrendingUp
     "weekend" -> Icons.Filled.Weekend
     "phoneandroid" -> Icons.Filled.PhoneAndroid
     "whatshot" -> Icons.Filled.Whatshot

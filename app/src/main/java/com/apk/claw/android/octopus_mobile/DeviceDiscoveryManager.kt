@@ -65,6 +65,9 @@ class DeviceDiscoveryManager(
     @Volatile
     private var running = false
 
+    @Volatile
+    private var lastLoggedBeaconIp: String? = null
+
     private var senderJob: Job? = null
     private var receiverJob: Job? = null
     private var staleCheckerJob: Job? = null
@@ -103,6 +106,7 @@ class DeviceDiscoveryManager(
      */
     fun stop() {
         running = false
+        lastLoggedBeaconIp = null
         senderJob?.cancel()
         receiverJob?.cancel()
         staleCheckerJob?.cancel()
@@ -149,7 +153,10 @@ class DeviceDiscoveryManager(
         val broadcastAddr = InetAddress.getByName("255.255.255.255")
         val packet = DatagramPacket(bytes, bytes.size, broadcastAddr, BEACON_PORT)
         socket?.send(packet)
-        XLog.v(TAG, "Beacon sent: $localIp")
+        if (localIp != lastLoggedBeaconIp) {
+            lastLoggedBeaconIp = localIp
+            XLog.d(TAG, "Beacon broadcasting on $localIp")
+        }
     }
 
     // ── 接收 Beacon ──

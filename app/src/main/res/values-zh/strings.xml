@@ -175,7 +175,7 @@
     <string name="key_pool_pick_action">选择操作</string>
     <string name="vision_config_section">视觉模型（看屏幕）</string>
     <string name="vision_config_tip">look_at_screen 工具在无障碍信息不够用时（游戏、Canvas、图片）会用它。三项全留空则复用上面的主模型（需主模型支持图片）。</string>
-    <string name="vision_config_base_url_hint">如 https://dashscope.aliyuncs.com/compatible-mode/v1</string>
+    <string name="vision_config_base_url_hint">如 https://api.openai.com/v1（可选）</string>
     <string name="vision_config_model_name_hint">如 qwen-vl-max、gpt-4o、glm-4v</string>
     <string name="menu_llm_config">模型设置</string>
 
@@ -825,7 +825,7 @@
     <string name="nav_features">广场</string>
     <string name="feat_section_automation">自动化</string>
     <string name="feat_section_data">数据与记忆</string>
-    <string name="feat_section_advanced">进阶</string>
+    <string name="feat_section_advanced">进阶能力</string>
     <string name="feat_skills">技能</string>
     <string name="feat_extensions">浏览器插件</string>
     <string name="feat_routines">自动化</string>
@@ -901,7 +901,7 @@
     <string name="feat_browser_settings">浏览器设置</string>
     <string name="settings_remote_pc_title">远程控制电脑</string>
     <string name="settings_remote_pc_desc">在手机上查看并操作你的电脑</string>
-    <string name="settings_advanced_title">高级</string>
+    <string name="settings_advanced_title">连接与运行</string>
     <string name="settings_advanced_hint">主机连接 · 局域网远程桌面</string>
     <string name="settings_remote_lan_title">远程桌面 · 局域网</string>
     <string name="settings_runtime_plain_desc">让电脑远程指挥手机执行任务</string>
@@ -1942,4 +1942,23 @@
     <string name="common_set">已设置</string>
     <string name="github_token_saved">Token 已加密保存，git_push 和 github_create_pr 会用到它。</string>
     <string name="diff_view_switch">写文件前显示差异</string>
+    <string name="market_mine_plugins">我的插件</string>
+    <string name="square_badge_mini_app">小程序</string>
+    <string name="square_badge_cloneable">可复刻</string>
+    <string name="square_badge_credits">%1$d积分</string>
+    <string name="browser_engine_baidu">百度</string>
+    <string name="browser_engine_baidu_tag">百</string>
+    <string name="common_site_qwen">通义千问</string>
+    <string name="demo_miniapp_ip_name">示例小程序·我的 IP</string>
+    <string name="demo_miniapp_ip_desc">示例小程序：查看这台手机当前的出口 IP。Echo 也能替你刷新它，或在页面上留一句提示。</string>
+    <string name="skill_builtin_shizuku_name">自动配置 Shizuku</string>
+    <string name="skill_builtin_shizuku_desc">用户想开启/配置 Shizuku、无线调试、adb 配对或高级权限时，自动看屏配对并拉起 Shizuku</string>
+    <string name="skill_builtin_design_name">产品设计工作流</string>
+    <string name="skill_builtin_design_desc">做/生成好看的 App、页面、小程序、海报页，或对成品有视觉质感要求时</string>
+    <string name="skill_builtin_mobile_name">手机自动化编排</string>
+    <string name="skill_builtin_mobile_desc">打开某 app、点按钮、连续/批量操作，或抓取网页时的可靠执行方法</string>
+    <string name="skill_builtin_style_name">设计风格库</string>
+    <string name="skill_builtin_style_desc">想要 vercel / apple / linear / stripe / notion / claude / supabase / airbnb 等大厂同款风格质感时</string>
+    <string name="skill_builtin_scrape_name">网页抓取</string>
+    <string name="skill_builtin_scrape_desc">抓取/爬取网页数据、采集列表或详情、批量抠内容（scrape / crawl）时</string>
 </resources>

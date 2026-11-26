@@ -155,7 +155,7 @@ private fun WakeWordSettingsScreen(onBack: () -> Unit) {
                             color = FMuted, fontSize = 12.sp,
                         )
                     }
-                    Switch(checked = enabled, onCheckedChange = onToggleEnabled)
+                    WakeSwitch(checked = enabled, onCheckedChange = onToggleEnabled)
                 }
             }
 
@@ -349,8 +349,23 @@ private fun SwitchRow(
             Text(title, color = FText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Text(subtitle, color = FMuted, fontSize = 12.sp)
         }
-        Switch(checked = checked, onCheckedChange = onChange)
+        WakeSwitch(checked = checked, onCheckedChange = onChange)
     }
+}
+
+@Composable
+private fun WakeSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = OctopusColors.OnPrimary,
+            checkedTrackColor = OctopusColors.Primary,
+            uncheckedThumbColor = OctopusColors.TextSecondary,
+            uncheckedTrackColor = OctopusColors.SurfaceVariant,
+            uncheckedBorderColor = OctopusColors.BorderHigh,
+        ),
+    )
 }
 
 @Composable

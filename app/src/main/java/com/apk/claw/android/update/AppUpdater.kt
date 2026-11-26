@@ -116,7 +116,11 @@ object AppUpdater {
                 }
             }
         }.getOrElse {
-            XLog.w(TAG, "check update failed", it)
+            if (it is IOException) {
+                XLog.w(TAG, "check update failed: ${it.javaClass.simpleName}: ${it.message}")
+            } else {
+                XLog.w(TAG, "check update failed", it)
+            }
             val kind = if (it is IOException) ErrorKind.NETWORK else ErrorKind.BAD_RESPONSE
             CheckResult.Error(it.message.orEmpty(), kind)
         }

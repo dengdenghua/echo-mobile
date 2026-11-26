@@ -175,7 +175,7 @@
     <string name="key_pool_pick_action">Choose action</string>
     <string name="vision_config_section">Vision Model (screen reading)</string>
     <string name="vision_config_tip">Used when the accessibility tree is not enough to understand the screen (games, canvas, images, etc.). Leave all three empty to reuse the main model above (must support image input).</string>
-    <string name="vision_config_base_url_hint">e.g. https://dashscope.aliyuncs.com/compatible-mode/v1</string>
+    <string name="vision_config_base_url_hint">e.g. https://api.openai.com/v1 (optional)</string>
     <string name="vision_config_model_name_hint">e.g. qwen-vl-max, gpt-4o, glm-4v</string>
     <string name="menu_llm_config">Model Settings</string>
 
@@ -875,7 +875,7 @@
     <string name="nav_features">Square</string>
     <string name="feat_section_automation">Automation</string>
     <string name="feat_section_data">Data &amp; Memory</string>
-    <string name="feat_section_advanced">Advanced</string>
+    <string name="feat_section_advanced">Capabilities &amp; Tools</string>
     <string name="feat_skills">Skills</string>
     <string name="feat_extensions">Browser Plugins</string>
     <string name="feat_routines">Automation</string>
@@ -953,7 +953,7 @@
     <string name="feat_browser_settings">Browser Settings</string>
     <string name="settings_remote_pc_title">Remote Control PC</string>
     <string name="settings_remote_pc_desc">View and control your PC from your phone</string>
-    <string name="settings_advanced_title">Advanced</string>
+    <string name="settings_advanced_title">Connections &amp; Runtime</string>
     <string name="settings_advanced_hint">Host connection · LAN remote desktop</string>
     <string name="settings_remote_lan_title">Remote Desktop · LAN</string>
     <string name="settings_runtime_plain_desc">Let the PC dispatch tasks to this phone</string>
@@ -1955,4 +1955,23 @@
     <string name="common_set">Set</string>
     <string name="github_token_saved">Token saved, encrypted. git_push and github_create_pr use it.</string>
     <string name="diff_view_switch">Show the diff before writing a file</string>
+    <string name="market_mine_plugins">My plugins</string>
+    <string name="square_badge_mini_app">Mini-App</string>
+    <string name="square_badge_cloneable">Clone</string>
+    <string name="square_badge_credits">%1$d credits</string>
+    <string name="browser_engine_baidu">Baidu</string>
+    <string name="browser_engine_baidu_tag">B</string>
+    <string name="common_site_qwen">Qwen</string>
+    <string name="demo_miniapp_ip_name">Sample Mini-App · My IP</string>
+    <string name="demo_miniapp_ip_desc">Sample mini-app: check this phone\'s outbound IP. Echo can also refresh it or leave a note.</string>
+    <string name="skill_builtin_shizuku_name">Auto-configure Shizuku</string>
+    <string name="skill_builtin_shizuku_desc">Automatically pair wireless debugging and start Shizuku by reading the pairing screen</string>
+    <string name="skill_builtin_design_name">Product Design Workflow</string>
+    <string name="skill_builtin_design_desc">End-to-end visual design pipeline for building polished apps, pages, mini-apps, and posters</string>
+    <string name="skill_builtin_mobile_name">Mobile Automation Playbook</string>
+    <string name="skill_builtin_mobile_desc">Reliable perceive-locate-act-verify workflow for app control, batch tasks, and web flows</string>
+    <string name="skill_builtin_style_name">Design Style Library</string>
+    <string name="skill_builtin_style_desc">Reference tokens for Vercel, Apple, Linear, Stripe, Notion, Claude, Supabase, Airbnb, and more</string>
+    <string name="skill_builtin_scrape_name">Web Scraping</string>
+    <string name="skill_builtin_scrape_desc">Fetch-first, browser-fallback strategy for extracting structured lists and page data</string>
 </resources>

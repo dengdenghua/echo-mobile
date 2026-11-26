@@ -144,19 +144,8 @@ open class ClawApplication : BaseApp() {
         // LinuxSandbox 注入 Context(供 PRoot 容器 bootstrap + Ubuntu rootfs 下载)
         runCatching { com.apk.claw.android.tool.impl.LinuxSandbox.init(this) }
             .onFailure { XLog.e(TAG, "LinuxSandbox init failed", it) }
-        // 加载插件生态:dex 工具(assets 签名)+ 非 dex 的 browser-script/tool/mini-app。
-        // assets-only fail-closed,无插件时为廉价 no-op。详见 PLUGIN_ECOSYSTEM.md。
-        runCatching { pluginManager.loadAll() }.onFailure { XLog.e(TAG, "pluginManager.loadAll failed", it) }
-        XLog.e(TAG, "ClawApplication initialized | device=${DeviceUtils.getDeviceDescription(this)} | tools=${ToolRegistry.getInstance().getAllTools().size}")
 
-        // ── Phase A 差异化下沉集成(polish-and-surpass-operit spec)──
-        // 1. SKILL.md 协议 + 技能热加载:扫描 assets/skills/ + filesDir/skills/,解析 frontmatter + body
-        runCatching {
-            com.apk.claw.android.skill.SkillRegistry.loadAll(this)
-            XLog.i(TAG, "SkillRegistry loaded: ${com.apk.claw.android.skill.SkillRegistry.list().size} skills")
-        }.onFailure { XLog.e(TAG, "SkillRegistry loadAll failed", it) }
-
-        // 2. ApprovalGate 第 8 道闸门:PLAN 模式拦写工具 / ACCEPT_EDITS 自动放行编辑 / BYPASS 全放行 / DEFAULT 委托
+        // ApprovalGate 第 8 道闸门:PLAN 模式拦写工具 / ACCEPT_EDITS 自动放行编辑 / BYPASS 全放行 / DEFAULT 委托
         runCatching {
             val approvalProvider = com.apk.claw.android.agent.RuleBasedProvider(
                 com.apk.claw.android.agent.AutoApproveProvider()
@@ -164,40 +153,6 @@ open class ClawApplication : BaseApp() {
             ToolRegistry.getInstance().approvalGate = com.apk.claw.android.agent.ApprovalGate(approvalProvider)
             XLog.i(TAG, "ApprovalGate installed (mode=${com.apk.claw.android.agent.AgentConfig.currentPermissionMode()})")
         }.onFailure { XLog.e(TAG, "ApprovalGate install failed", it) }
-
-        // 3. 旧版 Tentacle WS 客户端(tentacle.OctopusMobileClient)已停用:它发送不带 JSON-RPC
-        // method 的 {type:"device/hello"} 帧,现有 hub 一律拒绝。设备互联统一走
-        // octopus_mobile.OctopusMobileClient(设置 → Octopus Runtime / 设备列表 / echo://join 配对)。
-        // 旧客户端代码与设置入口均已移除;这里清掉残留的旧配置(含加密存储的 bearer token)。
-        runCatching {
-            if (KVUtils.getBoolean(LEGACY_TENTACLE_ENABLED_KEY, false)) {
-                XLog.w(TAG, "Legacy Tentacle client was removed; use the Octopus Mobile hub connection instead")
-            }
-            LEGACY_TENTACLE_KEYS.forEach { KVUtils.remove(it) }
-        }.onFailure { XLog.w(TAG, "Legacy Tentacle config cleanup failed: ${it.message}") }
-
-        // 4. MCP 服务端:把 Android 工具暴露给外部 MCP 客户端(Claude Desktop / Cursor / 母本 Runtime)
-        // 默认关闭,需用户在 Settings 中开启。
-        runCatching {
-            if (KVUtils.isMcpServerEnabled()) {
-                com.apk.claw.android.mcp.McpServerBootstrap.setProvider(
-                    com.apk.claw.android.mcp.ToolRegistryMcpProvider()
-                )
-                com.apk.claw.android.mcp.McpServerBootstrap.setApprovalGate(
-                    com.apk.claw.android.mcp.SystemApprovalGate()
-                )
-                com.apk.claw.android.mcp.McpServerBootstrap.start(this, KVUtils.getMcpServerPort())
-                XLog.i(TAG, "MCP server started on port ${KVUtils.getMcpServerPort()}")
-            } else {
-                XLog.i(TAG, "MCP server skipped (disabled by default)")
-            }
-        }.onFailure { XLog.e(TAG, "MCP server start failed", it) }
-
-        runCatching { ExperienceLedger.init(filesDir) }.onFailure { XLog.e(TAG, "ExperienceLedger init failed", it) }
-        runCatching { InteractionLedger.init(filesDir) }.onFailure { XLog.e(TAG, "InteractionLedger init failed", it) }
-        runCatching { TurnScorer.init(filesDir) }.onFailure { XLog.e(TAG, "TurnScorer init failed", it) }
-        runCatching { EvolutionMetrics.load() }.onFailure { XLog.e(TAG, "EvolutionMetrics load failed", it) }
-        runCatching { UsageStats.load() }.onFailure { XLog.e(TAG, "UsageStats load failed", it) }
 
         // Shizuku 增强层初始化（监听 Binder 到达/死亡）
         ShizukuManager.init()
@@ -222,36 +177,68 @@ open class ClawApplication : BaseApp() {
 
         // 轻量初始化（主线程）
         appViewModelInstance.initCommon()
-        // 种下/更新内置技能(产品设计工作流 / 手机自动化编排);放启动处,不污染 buildPromptSection 读路径。
-        runCatching { com.apk.claw.android.octopus_mobile.skill.PromptSkillStore.ensureSeeded() }
         if (!ForegroundService.isRunning()) {
             val started = ForegroundService.start(this)
             if (!started) {
                 XLog.e(TAG, "ForegroundService start blocked by system")
             }
         }
-        // 15 分钟守护(FGS 被杀后重拉)必须无条件调度:原来只在 hasLlmConfig(=BYO key)时
-        // 经 onAppInitialized 调度,平台中转登录用户这条防线从未生效过。
-        runCatching { com.apk.claw.android.service.KeepAliveJobService.schedule(this) }
 
         // ── 方案 F · 启动 Octopus Mobile 决策层 ──
         initOctopusMobile()
-        RemoteConsoleGateway.connect()
+        XLog.i(
+            TAG,
+            "ClawApplication initialized | device=${DeviceUtils.getDeviceDescription(this)} | " +
+                "tools=${ToolRegistry.getInstance().getAllTools().size}",
+        )
 
-        // MCP server 恢复:后台线程重连所有 autoConnect=true 的 server(子进程启动 + JSON-RPC
-        // 握手可能耗时,避免阻塞主线程)。失败不阻塞 App 启动。
+        // 将插件加载、技能扫描、账本加载、保活调度与远程网关等磁盘/网络初始化迁至单后台线程，避免阻塞首帧。
         Thread({
+            runCatching { pluginManager.loadAll() }.onFailure { XLog.e(TAG, "pluginManager.loadAll failed", it) }
+            runCatching {
+                com.apk.claw.android.skill.SkillRegistry.loadAll(this)
+                XLog.i(TAG, "SkillRegistry loaded: ${com.apk.claw.android.skill.SkillRegistry.list().size} skills")
+            }.onFailure { XLog.e(TAG, "SkillRegistry loadAll failed", it) }
+            runCatching { com.apk.claw.android.octopus_mobile.skill.PromptSkillStore.ensureSeeded() }
+                .onFailure { XLog.e(TAG, "PromptSkillStore seed failed", it) }
+            runCatching {
+                if (KVUtils.getBoolean(LEGACY_TENTACLE_ENABLED_KEY, false)) {
+                    XLog.w(TAG, "Legacy Tentacle client was removed; use the Octopus Mobile hub connection instead")
+                }
+                LEGACY_TENTACLE_KEYS.forEach { KVUtils.remove(it) }
+            }.onFailure { XLog.w(TAG, "Legacy Tentacle config cleanup failed: ${it.message}") }
+            runCatching {
+                if (KVUtils.isMcpServerEnabled()) {
+                    com.apk.claw.android.mcp.McpServerBootstrap.setProvider(
+                        com.apk.claw.android.mcp.ToolRegistryMcpProvider()
+                    )
+                    com.apk.claw.android.mcp.McpServerBootstrap.setApprovalGate(
+                        com.apk.claw.android.mcp.SystemApprovalGate()
+                    )
+                    com.apk.claw.android.mcp.McpServerBootstrap.start(this, KVUtils.getMcpServerPort())
+                    XLog.i(TAG, "MCP server started on port ${KVUtils.getMcpServerPort()}")
+                } else {
+                    XLog.i(TAG, "MCP server skipped (disabled by default)")
+                }
+            }.onFailure { XLog.e(TAG, "MCP server start failed", it) }
+            runCatching { ExperienceLedger.init(filesDir) }
+                .onFailure { XLog.e(TAG, "ExperienceLedger init failed", it) }
+            runCatching { InteractionLedger.init(filesDir) }
+                .onFailure { XLog.e(TAG, "InteractionLedger init failed", it) }
+            runCatching { TurnScorer.init(filesDir) }.onFailure { XLog.e(TAG, "TurnScorer init failed", it) }
+            runCatching { EvolutionMetrics.load() }.onFailure { XLog.e(TAG, "EvolutionMetrics load failed", it) }
+            runCatching { UsageStats.load() }.onFailure { XLog.e(TAG, "UsageStats load failed", it) }
+            runCatching { com.apk.claw.android.service.KeepAliveJobService.schedule(this) }
+            runCatching { RemoteConsoleGateway.connect() }
+                .onFailure { XLog.w(TAG, "RemoteConsole connect failed: ${it.message}") }
             runCatching {
                 com.apk.claw.android.tool.mcp.McpServerConfigStore.restoreAll()
             }.onFailure { XLog.e(TAG, "MCP restoreAll failed", it) }
-        }, "mcp-restore").start()
-
-        Thread({
             if (KVUtils.hasLlmConfig()) {
                 appViewModelInstance.initAgent()
                 appViewModelInstance.afterInit()
             }
-        }, "app-async-init").start()
+        }, "app-bg-init").start()
 
         // 崩溃兜底补传：后台协程扫描上次启动遗留的本地崩溃文件并上传，不阻塞启动/UI 线程。
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

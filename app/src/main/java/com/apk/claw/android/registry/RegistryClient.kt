@@ -1,8 +1,10 @@
 package com.apk.claw.android.registry
 
 import android.content.Context
+import com.apk.claw.android.account.AccountConfig
 import com.apk.claw.android.utils.KVUtils
 import com.apk.claw.android.utils.OctoHttp
+import com.apk.claw.android.utils.XLog
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,7 +111,8 @@ internal data class KnowledgeSkill(
 // ───────────────────────── 网络层:列表 + 下载 ─────────────────────────
 
 internal object RegistryClient {
-    const val DEFAULT_BASE = "https://api.octoapk.com"
+    private const val TAG = "RegistryClient"
+    const val DEFAULT_BASE = AccountConfig.DEFAULT_SQUARE_BASE_URL
     private const val API = "/api/v1/registry/assets"
     private const val CACHE_KEY = "SKILL_MARKETPLACE_FEED_JSON"
     private const val BASE_KEY = "REGISTRY_BASE_URL"
@@ -120,8 +123,12 @@ internal object RegistryClient {
         .readTimeout(30, TimeUnit.SECONDS)   // 技能 markdown 可能较大
         .build()
 
-    /** registry 基址(默认公网盒子;可被 KVUtils 覆盖,便于自托管)。 */
-    fun base(): String = KVUtils.getString(BASE_KEY, DEFAULT_BASE).trim().trimEnd('/').ifBlank { DEFAULT_BASE }
+    /** registry 基址(手动覆盖优先 → 与广场域名同步 → 默认 ai.echo-age.com)。 */
+    fun base(): String {
+        val override = KVUtils.getString(BASE_KEY, "").trim().trimEnd('/')
+        if (override.isNotEmpty()) return override
+        return AccountConfig.squareBaseUrl.trim().trimEnd('/').ifBlank { DEFAULT_BASE }
+    }
 
     /** 列技能目录:服务端 → 缓存回退(永不空屏)。 */
     suspend fun listSkills(): List<RegistryAsset> = listSkillsResult().getOrDefault(emptyList())
@@ -135,8 +142,9 @@ internal object RegistryClient {
      */
     private suspend fun listResult(type: String, cacheKey: String): Result<List<RegistryAsset>> =
         withContext(Dispatchers.IO) {
+            val baseUrl = base()
             val fetched = runCatching {
-                val req = Request.Builder().url("${base()}$API?type=$type").get().build()
+                val req = Request.Builder().url("$baseUrl$API?type=$type").get().build()
                 http.newCall(req).execute().use { resp ->
                     val body = resp.body?.string().orEmpty()
                     check(resp.isSuccessful) { "HTTP ${resp.code}" }
@@ -148,6 +156,8 @@ internal object RegistryClient {
                     if (data.isNotEmpty()) KVUtils.putString(cacheKey, body)
                     data
                 }
+            }.onFailure { err ->
+                XLog.w(TAG, "listResult($type) failed at $baseUrl: ${err.javaClass.simpleName}: ${err.message}")
             }
             val cached = cachedList(cacheKey)
             when {
@@ -167,14 +177,20 @@ internal object RegistryClient {
 
     /** 取单技能 payload(信封 + body)。失败返回 null。 */
     suspend fun download(id: String): RegistryDownloadData? = withContext(Dispatchers.IO) {
+        val baseUrl = base()
         runCatching {
-            val req = Request.Builder().url("${base()}$API/$id/download").get().build()
+            val req = Request.Builder().url("$baseUrl$API/$id/download").get().build()
             http.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (resp.isSuccessful && body.isNotBlank()) {
                     return@withContext gson.fromJson(body, RegistryDownloadResponse::class.java)?.data
                 }
+                if (!resp.isSuccessful) {
+                    XLog.w(TAG, "download($id) failed at $baseUrl: HTTP ${resp.code}")
+                }
             }
+        }.onFailure { err ->
+            XLog.w(TAG, "download($id) failed at $baseUrl: ${err.javaClass.simpleName}: ${err.message}")
         }
         null
     }

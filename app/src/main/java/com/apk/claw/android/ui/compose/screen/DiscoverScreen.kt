@@ -121,10 +121,14 @@ fun DiscoverScreen(onOpenUrl: ((String?) -> Unit)? = null) {
     var engineId by remember { mutableStateOf(KVUtils.getSearchEngine()) }
     var engineMenuOpen by remember { mutableStateOf(false) }
     var searchMode by remember { mutableStateOf(SearchMode.Web) }
+    val baiduLabel = stringResource(R.string.browser_engine_baidu)
     val aiSearchLabel = stringResource(R.string.ai_browser_mode_ai)
     val allSearchLabel = stringResource(R.string.ai_browser_mode_all)
-    val searchOptions = remember(aiSearchLabel, allSearchLabel) {
-        SearchEngines.ALL.map { BrowserSearchOption(it.id, it.label, it.favicon, SearchMode.Web) } + listOf(
+    val searchOptions = remember(baiduLabel, aiSearchLabel, allSearchLabel) {
+        SearchEngines.ALL.map {
+            val label = if (it.id == "baidu") baiduLabel else it.label
+            BrowserSearchOption(it.id, label, it.favicon, SearchMode.Web)
+        } + listOf(
             BrowserSearchOption("ai", aiSearchLabel, null, SearchMode.Ai),
             BrowserSearchOption("all", allSearchLabel, null, SearchMode.All),
         )
@@ -558,6 +562,7 @@ private fun LauncherHomeGrid(
             add(LauncherEntry.Folder(BrowserFolder.Bookmarks, R.string.browser_home_bookmarks))
         }
     }
+    val qwenLabel = stringResource(R.string.common_site_qwen)
     LauncherGrid(entries) { entry, mod ->
         when (entry) {
             is LauncherEntry.App -> {
@@ -571,12 +576,17 @@ private fun LauncherHomeGrid(
             }
             is LauncherEntry.Site -> {
                 val host = urlHost(entry.site.url)
+                val displayTitle = if (entry.site.title == "通义千问" || host.contains("tongyi.aliyun.com")) {
+                    qwenLabel
+                } else {
+                    entry.site.title.ifBlank { host }
+                }
                 LauncherIcon(
-                    label = entry.site.title.ifBlank { host },
+                    label = displayTitle,
                     modifier = mod,
                     onClick = { onOpenSite(entry.site.url) },
                     onLongClick = { onLongPressSite(entry.site) },
-                ) { SiteLogo(host = host, title = entry.site.title.ifBlank { host }, key = entry.site.url) }
+                ) { SiteLogo(host = host, title = displayTitle, key = entry.site.url) }
             }
             is LauncherEntry.Folder -> LauncherIcon(
                 label = stringResource(entry.labelRes),

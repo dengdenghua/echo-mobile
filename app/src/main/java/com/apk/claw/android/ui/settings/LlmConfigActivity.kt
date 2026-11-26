@@ -40,6 +40,8 @@ class LlmConfigActivity : BaseActivity() {
 
         findViewById<CommonToolbar>(R.id.toolbar).apply {
             setTitle(getString(R.string.llm_config_title))
+            setTitleCentered(false)
+            setBackIcon(R.drawable.ic_close)
             showBackButton(true) { finish() }
         }
 

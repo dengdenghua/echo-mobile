@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.apk.claw.android.R
+import com.apk.claw.android.ui.compose.component.EchoEntityKind
+import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
 import com.apk.claw.android.ui.compose.component.formatCompactCount
 import com.apk.claw.android.ui.compose.component.EchoLoadingPanel
 import com.apk.claw.android.ui.compose.theme.OctopusBackground
@@ -202,13 +207,133 @@ private fun AgentFeed(
     }
 }
 
+private val CardCoverGlyphSize = 52.dp
+
+private val SQUARE_TAG_EN = mapOf(
+    "工具" to "Tools",
+    "效率" to "Efficiency",
+    "健康" to "Health",
+    "生活" to "Lifestyle",
+    "学习" to "Learning",
+    "自动化" to "Automation",
+    "设备" to "Device",
+    "本地" to "Local",
+    "语音" to "Voice",
+)
+
 @Composable
-@Suppress("LongMethod")
+private fun localizedSquareTag(raw: String): String {
+    val isZh = LocalConfiguration.current.locales.get(0)?.language == "zh"
+    return if (isZh) raw else SQUARE_TAG_EN[raw.trim()] ?: raw
+}
+
+@Composable
+private fun AgentPostCover(post: AgentPost, isMiniApp: Boolean) {
+    val hasImageCover = post.coverUrl.isNotBlank()
+    // 封面:图文帖有图片封面优先用 AsyncImage;否则居中叠加类型玻璃图标，避免大面积纯色空白
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(post.coverHeightDp.dp)
+            .background(Brush.verticalGradient(post.coverGradient)),
+    ) {
+        if (hasImageCover) {
+            AsyncImage(
+                model = post.coverUrl,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            val coverKind = when {
+                isMiniApp || post.appKind == "mini-app" -> EchoEntityKind.MINIAPP
+                post.appKind == "skill" -> EchoEntityKind.SKILL
+                else -> EchoEntityKind.AGENT
+            }
+            EchoGlassIconTile(
+                id = post.id,
+                name = post.title,
+                category = post.topic,
+                tags = listOf(post.tag, post.content),
+                kind = coverKind,
+                size = CardCoverGlyphSize,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        AgentPostCoverBadges(post = post, isMiniApp = isMiniApp)
+    }
+}
+
+@Composable
+private fun BoxScope.CoverBadgePill(
+    alignment: Alignment,
+    backgroundColor: Color,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .align(alignment)
+            .padding(OctopusSpacing.sm)
+            .background(backgroundColor, OctopusShape.capsule)
+            .padding(horizontal = OctopusSpacing.sm, vertical = OctopusSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+@Composable
+private fun BoxScope.AgentPostCoverBadges(post: AgentPost, isMiniApp: Boolean) {
+    CoverBadgePill(alignment = Alignment.TopStart, backgroundColor = Color.Black.copy(alpha = 0.38f)) {
+        Box(modifier = Modifier.size(6.dp).background(post.tagColor, CircleShape))
+        Spacer(Modifier.width(OctopusSpacing.xs))
+        val badgeLabel = if (isMiniApp) {
+            stringResource(R.string.square_badge_mini_app)
+        } else {
+            localizedSquareTag(post.tag)
+        }
+        Text(badgeLabel, color = Color.White, fontSize = OctopusType.tag, fontWeight = FontWeight.SemiBold)
+    }
+    if (post.appRef.isNotBlank()) {
+        CoverBadgePill(alignment = Alignment.TopEnd, backgroundColor = OctopusColors.Primary.copy(alpha = 0.92f)) {
+            Icon(
+                Icons.Filled.Bolt,
+                contentDescription = null,
+                tint = OctopusColors.OnPrimary,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            val badgeText = if (post.priceCredits > 0) {
+                stringResource(R.string.square_badge_credits, post.priceCredits)
+            } else {
+                stringResource(R.string.square_badge_cloneable)
+            }
+            Text(badgeText, color = OctopusColors.OnPrimary, fontSize = OctopusType.tag, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (post.images.size > 1) {
+        CoverBadgePill(alignment = Alignment.BottomEnd, backgroundColor = Color.Black.copy(alpha = 0.5f)) {
+            Icon(
+                Icons.Filled.PhotoLibrary,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                "1/${post.images.size}",
+                color = Color.White,
+                fontSize = OctopusType.tag,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun AgentPostCard(post: AgentPost, onClick: () -> Unit = {}) {
     val isMiniApp = post.kind == "mini-app"
-    val hasImageCover = post.coverUrl.isNotBlank()
     val likeText = when {
-        post.likesCount > 0 -> formatCount(post.likesCount)
+        post.likesCount > 0 -> formatCompactCount(post.likesCount)
         post.likes.isNotBlank() -> post.likes
         else -> ""
     }
@@ -225,102 +350,19 @@ internal fun AgentPostCard(post: AgentPost, onClick: () -> Unit = {}) {
             .tvFocusable(),
     ) {
         Column {
-            // 封面:图文帖有图片封面优先用 AsyncImage;否则回退渐变封面
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(post.coverHeightDp.dp)
-                    .background(Brush.verticalGradient(post.coverGradient)),
-            ) {
-                if (hasImageCover) {
-                    AsyncImage(
-                        model = post.coverUrl,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-                // 标签胶囊(优先显示"小程序"标识;否则用 post.tag)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(OctopusSpacing.sm)
-                        .background(Color.Black.copy(alpha = 0.38f), OctopusShape.capsule)
-                        .padding(horizontal = OctopusSpacing.sm, vertical = OctopusSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(modifier = Modifier.size(6.dp).background(post.tagColor, CircleShape))
-                    Spacer(Modifier.width(OctopusSpacing.xs))
-                    Text(
-                        if (isMiniApp) "小程序" else post.tag,
-                        color = Color.White,
-                        fontSize = OctopusType.tag,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                // 应用帖徽标:可复刻 / N积分(TopEnd,与分类标签对角)
-                if (post.appRef.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(OctopusSpacing.sm)
-                            .background(OctopusColors.Primary.copy(alpha = 0.92f), OctopusShape.capsule)
-                            .padding(horizontal = OctopusSpacing.sm, vertical = OctopusSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Filled.Bolt,
-                            contentDescription = null,
-                            tint = OctopusColors.OnPrimary,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            if (post.priceCredits > 0) "${post.priceCredits}积分" else "可复刻",
-                            color = OctopusColors.OnPrimary,
-                            fontSize = OctopusType.tag,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-                // 多图指示器(右下角,images 数量 > 1 时显示)
-                if (post.images.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(OctopusSpacing.sm)
-                            .background(Color.Black.copy(alpha = 0.5f), OctopusShape.capsule)
-                            .padding(horizontal = OctopusSpacing.sm, vertical = OctopusSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Filled.PhotoLibrary,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            "1/${post.images.size}",
-                            color = Color.White,
-                            fontSize = OctopusType.tag,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
+            AgentPostCover(post = post, isMiniApp = isMiniApp)
             Column(modifier = Modifier.padding(OctopusSpacing.md)) {
                 Text(
                     post.title,
                     color = OctopusColors.TextPrimary,
                     fontSize = OctopusType.body,
                     fontWeight = FontWeight.Medium,
+                    minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     lineHeight = 18.sp,
                 )
                 if (post.content.isNotBlank() && !isMiniApp) {
-                    // 图文帖正文预览:1 行省略
                     Spacer(Modifier.height(OctopusSpacing.xs))
                     Text(
                         post.content,
@@ -331,48 +373,41 @@ internal fun AgentPostCard(post: AgentPost, onClick: () -> Unit = {}) {
                     )
                 }
                 Spacer(Modifier.height(OctopusSpacing.sm))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .background(post.authorColor.copy(alpha = 0.18f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            post.authorInitial,
-                            color = post.authorColor,
-                            fontSize = OctopusType.tag,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Spacer(Modifier.width(OctopusSpacing.xs))
-                    Text(
-                        post.author,
-                        modifier = Modifier.weight(1f),
-                        color = OctopusColors.TextMuted,
-                        fontSize = OctopusType.caption,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (likeText.isNotBlank()) {
-                        Icon(
-                            Icons.Filled.Favorite,
-                            contentDescription = null,
-                            tint = OctopusColors.TextMuted.copy(alpha = 0.6f),
-                            modifier = Modifier.size(OctopusIconSize.small),
-                        )
-                        Spacer(Modifier.width(OctopusSpacing.xs))
-                        Text(
-                            likeText,
-                            color = OctopusColors.TextMuted,
-                            fontSize = OctopusType.tag,
-                        )
-                    }
-                }
+                AgentPostAuthorRow(post = post, likeText = likeText)
             }
         }
     }
 }
 
-/** 数值缩写:按界面语言(1.2万 / 12K),见 [formatCompactCount]。 */
-private fun formatCount(count: Int): String = formatCompactCount(count)
+@Composable
+private fun AgentPostAuthorRow(post: AgentPost, likeText: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .background(post.authorColor.copy(alpha = 0.18f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(post.authorInitial, color = post.authorColor, fontSize = OctopusType.tag, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.width(OctopusSpacing.xs))
+        Text(
+            post.author,
+            modifier = Modifier.weight(1f),
+            color = OctopusColors.TextMuted,
+            fontSize = OctopusType.caption,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (likeText.isNotBlank()) {
+            Icon(
+                Icons.Filled.Favorite,
+                contentDescription = null,
+                tint = OctopusColors.TextMuted.copy(alpha = 0.6f),
+                modifier = Modifier.size(OctopusIconSize.small),
+            )
+            Spacer(Modifier.width(OctopusSpacing.xs))
+            Text(likeText, color = OctopusColors.TextMuted, fontSize = OctopusType.tag)
+        }
+    }
+}

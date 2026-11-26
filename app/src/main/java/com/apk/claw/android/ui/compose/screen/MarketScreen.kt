@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Extension
@@ -138,12 +139,25 @@ fun MarketTab(
         MarketKind.PLUGIN -> onOpenPluginStore
         MarketKind.APP -> onOpenAppStore
     }
+    val mineLabelRes: Int? = when (kind) {
+        MarketKind.SKILL -> R.string.market_mine_skills
+        MarketKind.PLUGIN -> if (onOpenMyPlugins != null) R.string.market_mine_plugins else null
+        MarketKind.APP -> R.string.market_mine_apps
+    }
+    val openMine: (() -> Unit)? = when (kind) {
+        MarketKind.SKILL -> onOpenMySkills
+        MarketKind.PLUGIN -> onOpenMyPlugins
+        MarketKind.APP -> onOpenMyApps
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 顶部「我的/已安装」入口(与三端 HUB 标签对齐: 技能 / 插件 / 应用)
-        MyStuffRow(onOpenMySkills, onOpenMyApps, onOpenMyPlugins)
         MarketKindTabs(kind) { kind = it; sort = MarketSort.LATEST; category = null }
-        MarketSortRow(sort) { sort = it }
+        MarketSortRow(
+            selected = sort,
+            onSelect = { sort = it },
+            mineLabel = mineLabelRes?.let { stringResource(it) },
+            onOpenMine = openMine,
+        )
         if (categories.isNotEmpty()) {
             MarketCategoryRow(categories, category) { category = it }
         }
@@ -237,21 +251,52 @@ private fun MarketKindTabs(selected: MarketKind, onSelect: (MarketKind) -> Unit)
 }
 
 @Composable
-private fun MarketSortRow(selected: MarketSort, onSelect: (MarketSort) -> Unit) {
+private fun MarketSortRow(
+    selected: MarketSort,
+    onSelect: (MarketSort) -> Unit,
+    mineLabel: String? = null,
+    onOpenMine: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = OctopusSpacing.lg),
-        horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        MarketSort.entries.forEach { s ->
-            val active = s == selected
-            Text(
-                text = stringResource(s.titleRes),
-                color = if (active) OctopusColors.Primary else OctopusColors.TextMuted,
-                fontSize = OctopusType.caption,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier.clip(PillShape).clickable { onSelect(s) }
+        Row(horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.md)) {
+            MarketSort.entries.forEach { s ->
+                val active = s == selected
+                Text(
+                    text = stringResource(s.titleRes),
+                    color = if (active) OctopusColors.Primary else OctopusColors.TextMuted,
+                    fontSize = OctopusType.caption,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.clip(PillShape).clickable { onSelect(s) }
+                        .padding(horizontal = OctopusSpacing.sm, vertical = 4.dp),
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        if (mineLabel != null && onOpenMine != null) {
+            Row(
+                modifier = Modifier
+                    .clip(PillShape)
+                    .background(OctopusColors.SurfaceVariant)
+                    .clickable(onClick = onOpenMine)
                     .padding(horizontal = OctopusSpacing.sm, vertical = 4.dp),
-            )
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = mineLabel,
+                    color = OctopusColors.TextSecondary,
+                    fontSize = CategoryFontSize,
+                    fontWeight = FontWeight.Medium,
+                )
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = OctopusColors.TextMuted,
+                    modifier = Modifier.size(KindIconSize),
+                )
+            }
         }
     }
 }
@@ -337,52 +382,5 @@ private fun MarketItemCard(item: MarketItem, kind: MarketKind, onClick: () -> Un
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MyStuffRow(
-    onMySkills: () -> Unit,
-    onMyApps: () -> Unit,
-    onMyPlugins: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = OctopusSpacing.lg, vertical = OctopusSpacing.sm),
-        horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.sm),
-    ) {
-        MyStuffPill(Icons.Filled.Bolt, stringResource(R.string.market_mine_skills), Modifier.weight(1f), onMySkills)
-        if (onMyPlugins != null) {
-            MyStuffPill(
-                Icons.Filled.Extension,
-                stringResource(R.string.hub_tab_plugins),
-                Modifier.weight(1f),
-                onMyPlugins,
-            )
-        }
-        MyStuffPill(Icons.Filled.Apps, stringResource(R.string.market_mine_apps), Modifier.weight(1f), onMyApps)
-    }
-}
-
-@Composable
-private fun MyStuffPill(icon: ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier = modifier
-            .clip(PillShape)
-            .background(OctopusColors.SurfaceVariant)
-            .clickable { onClick() }
-            .padding(horizontal = OctopusSpacing.md, vertical = OctopusSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = OctopusColors.TextSecondary,
-            modifier = Modifier.size(KindIconSize),
-        )
-        Spacer(Modifier.size(KindIconGap))
-        Text(text, color = OctopusColors.TextPrimary, fontSize = OctopusType.caption, fontWeight = FontWeight.Bold)
     }
 }

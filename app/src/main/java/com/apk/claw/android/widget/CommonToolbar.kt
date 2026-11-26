@@ -81,10 +81,10 @@ class CommonToolbar @JvmOverloads constructor(
      */
     private fun updateTitleLayout() {
         val margin56 = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_PT, 56f, context.resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_DIP, 56f, context.resources.displayMetrics
         ).toInt()
         val margin8 = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_PT, 8f, context.resources.displayMetrics
+            TypedValue.COMPLEX_UNIT_DIP, 8f, context.resources.displayMetrics
         ).toInt()
 
         val params = tvTitle.layoutParams as ConstraintLayout.LayoutParams

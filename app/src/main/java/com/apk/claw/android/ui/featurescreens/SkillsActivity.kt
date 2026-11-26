@@ -119,10 +119,11 @@ internal fun ColumnScope.SkillsContent() {
                 )
             }
             itemsIndexed(promptSkills, key = { _, sk -> sk.id }) { _, s ->
+                val (displayName, displayDesc) = localizedBuiltinSkill(s)
                 PromptSkillCard(
-                    spec = ToolIcons.specForSkill(s.name, s.description),
-                    name = s.name,
-                    desc = s.description,
+                    spec = ToolIcons.specForSkill(displayName, displayDesc),
+                    name = displayName,
+                    desc = displayDesc,
                     enabled = s.enabled,
                     onToggle = { PromptSkillStore.setEnabled(s.id, it); skillRev++ },
                     onDelete = { PromptSkillStore.delete(s.id); skillRev++ },
@@ -151,6 +152,22 @@ internal fun ColumnScope.SkillsContent() {
         }
     }
 }
+
+@Composable
+private fun localizedBuiltinSkill(skill: PromptSkillStore.PromptSkill): Pair<String, String> =
+    when (skill.id) {
+        "builtin-shizuku-autosetup" ->
+            stringResource(R.string.skill_builtin_shizuku_name) to stringResource(R.string.skill_builtin_shizuku_desc)
+        "builtin_design_workflow" ->
+            stringResource(R.string.skill_builtin_design_name) to stringResource(R.string.skill_builtin_design_desc)
+        "builtin_mobile_automation" ->
+            stringResource(R.string.skill_builtin_mobile_name) to stringResource(R.string.skill_builtin_mobile_desc)
+        "builtin_design_styles" ->
+            stringResource(R.string.skill_builtin_style_name) to stringResource(R.string.skill_builtin_style_desc)
+        "builtin_web_scrape" ->
+            stringResource(R.string.skill_builtin_scrape_name) to stringResource(R.string.skill_builtin_scrape_desc)
+        else -> skill.name to skill.description
+    }
 
 @Composable
 private fun PromptSkillCard(

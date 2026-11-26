@@ -10,6 +10,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Extension
@@ -23,7 +25,6 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Memory
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -592,7 +592,7 @@ fun SettingsScreen(onMessage: (String) -> Unit = {}, onNavigateToCreatorCenter: 
                     // 不可逆动作·撤销窗口:本机在场时,发短信/发帖/发文件前给可撤销倒计时窗(默认开)。
                     var undoOn by remember { mutableStateOf(KVUtils.isUndoWindowEnabled()) }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        IconBubble(Icons.Filled.Undo, PrimaryColor)
+                        IconBubble(Icons.AutoMirrored.Filled.Undo, PrimaryColor)
                         Spacer(Modifier.width(OctopusSpacing.md))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -700,15 +700,29 @@ fun SettingsScreen(onMessage: (String) -> Unit = {}, onNavigateToCreatorCenter: 
                 val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
                 val isLight = themeMode ?: !systemDark
 
+                val modeText = if (themeMode == null) {
+                    stringResource(R.string.settings_theme_follow_system)
+                } else if (themeMode == true) {
+                    stringResource(R.string.settings_theme_light)
+                } else {
+                    stringResource(R.string.settings_theme_dark)
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     IconBubble(Icons.Filled.LightMode, PrimaryColor)
                     Spacer(Modifier.width(OctopusSpacing.md))
-                    // 命名成「深色模式」并让开关=开→深色(直觉一致),不再一直挂着「明亮模式」
-                    Text(
-                        stringResource(R.string.settings_dark_mode),
-                        color = TextPrimary, fontSize = OctopusType.body, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        // 命名成「深色模式」并让开关=开→深色(直觉一致),不再一直挂着「明亮模式」
+                        Text(
+                            stringResource(R.string.settings_dark_mode),
+                            color = TextPrimary, fontSize = OctopusType.body, fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            modeText,
+                            fontSize = OctopusType.caption,
+                            color = TextMuted,
+                        )
+                    }
                     Switch(
                         checked = !isLight,
                         onCheckedChange = { dark ->
@@ -719,28 +733,14 @@ fun SettingsScreen(onMessage: (String) -> Unit = {}, onNavigateToCreatorCenter: 
                         },
                     )
                 }
-                val modeText = if (themeMode == null) {
-                    stringResource(R.string.settings_theme_follow_system)
-                } else if (themeMode == true) {
-                    stringResource(R.string.settings_theme_light)
-                } else {
-                    stringResource(R.string.settings_theme_dark)
-                }
-                Spacer(Modifier.height(OctopusSpacing.sm))
-                Text(
-                    modeText,
-                    fontSize = OctopusType.caption,
-                    color = TextMuted,
-                    modifier = Modifier.padding(start = 44.dp),
-                )
             }
         }
 
         // ── 高级功能:市场重构分流 —— 自我优化 / 信任中心 / 记忆 ──
         item {
-            SettingsCard(stringResource(R.string.feat_section_advanced), Icons.Filled.TrendingUp, compact = true) {
+            SettingsCard(stringResource(R.string.feat_section_advanced), Icons.AutoMirrored.Filled.TrendingUp, compact = true) {
                 ClickableSettingsRow(
-                    Icons.Filled.TrendingUp,
+                    Icons.AutoMirrored.Filled.TrendingUp,
                     stringResource(R.string.feat_evolution),
                     stringResource(R.string.feat_evolution_desc),
                 ) {

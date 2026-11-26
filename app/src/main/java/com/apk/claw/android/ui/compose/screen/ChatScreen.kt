@@ -170,8 +170,10 @@ import com.apk.claw.android.ui.compose.theme.OctopusType
 import com.apk.claw.android.ui.compose.theme.tvFocusable
 import com.apk.claw.android.ui.compose.theme.tvOverscan
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import com.apk.claw.android.ui.compose.theme.EchoFieldColors
 
@@ -348,6 +350,7 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
     var isRunning by taskState.running
     var moreMenuOpen by remember { mutableStateOf(false) }
     var previewDevice by remember { mutableStateOf<DeviceInfo?>(null) }
+    var targetLabel by remember { mutableStateOf(ControlTarget.label()) }
     // 待填写的问卷表单（选择题）：工具返回时在输入框上方渲染可点选的选项卡片
     var pendingForm by taskState.form
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -369,8 +372,10 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
     // 设备已不再独立成页：在主对话界面启动局域网发现 + 配置服务，
     // 使输入框的「目标选择器」能发现设备、本机也可被发现/被控。
     LaunchedEffect(Unit) {
-        runCatching { ClawApplication.instance.deviceDiscoveryManager.start() }
-        runCatching { ConfigServerManager.start(context) }
+        withContext(Dispatchers.IO) {
+            runCatching { ClawApplication.instance.deviceDiscoveryManager.start() }
+            runCatching { ConfigServerManager.start(context) }
+        }
     }
     // 设置完成度:每次回到前台重新检测(配置/授权可能在外部页面变更)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -387,7 +392,11 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
             !showDotPicker && !showDotScreen && !showBackgroundTasks)
     DisposableEffect(lifecycleOwner, readingController) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) { refreshTick++; chatForeground = true }
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshTick++
+                chatForeground = true
+                targetLabel = ControlTarget.label()
+            }
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 chatForeground = false
                 readingController.deactivate()
@@ -472,7 +481,9 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
         }
         DotEnvironmentStore.select(environment)
         if (environment == DotEnvironment.PHONE) {
-            ControlTarget.setLocal(); previewDevice = null
+            ControlTarget.setLocal()
+            targetLabel = ControlTarget.label()
+            previewDevice = null
         } else if (!DotEnvironmentStore.configured(environment)) {
             // 没连过的电脑/NAS:选中就去连接,不要等到发出任务才发现连不上
             connectionEnvironment = environment
@@ -480,7 +491,10 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
         }
     }
     LaunchedEffect(dotEnvironment) {
-        if (dotEnvironment == DotEnvironment.PHONE) ControlTarget.setLocal()
+        if (dotEnvironment == DotEnvironment.PHONE) {
+            ControlTarget.setLocal()
+            targetLabel = ControlTarget.label()
+        }
     }
     if (showEnvironmentConnection) {
         DotConnectionDialog(connectionEnvironment ?: dotEnvironment,
@@ -961,13 +975,13 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
     var inputActionsOpen by remember { mutableStateOf(false) }
     var listening by remember { mutableStateOf(false) }
     var partial by remember { mutableStateOf("") }       // 实时部分识别结果
-    val voice = remember { VoiceInput(context) }
-    DisposableEffect(Unit) { onDispose { voice.destroy() } }
+    val voice = remember { lazy { VoiceInput(context) } }
+    DisposableEffect(Unit) { onDispose { if (voice.isInitialized()) voice.value.destroy() } }
 
     val startListening = {
         partial = ""
         listening = true
-        voice.start(
+        voice.value.start(
             onPartial = { partial = it },
             onResult = { txt ->
                 listening = false; partial = ""
@@ -1047,11 +1061,13 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
             ChatHomeWorkbench(
                 dot = DotRoster.find(currentCharacter),
                 llmOk = llmOk,
-                target = ControlTarget.label(),
+                target = targetLabel,
                 onUsePrompt = { suggestion ->
                     inputText = suggestion
                     voiceMode = false
                 },
+                onTargetChanged = { targetLabel = ControlTarget.label() },
+                onPreview = { previewDevice = it },
             )
         } else {
             Box(modifier = Modifier.weight(1f)) {
@@ -1253,7 +1269,7 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
                                 if (hasMic()) {
                                     startListening()
                                     tryAwaitRelease()
-                                    voice.stop()
+                                    if (voice.isInitialized()) voice.value.stop()
                                 } else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             })
                         }
@@ -1476,7 +1492,13 @@ fun ChatScreen(onOpenSettings: () -> Unit = {}) {
 
             Row(Modifier.align(Alignment.TopEnd), verticalAlignment = Alignment.CenterVertically) {
             // 目标选择器:决定 Agent 在「本机」还是某台局域网设备上执行(移到右上,与三点并排)
-            if (DotRoster.find(currentCharacter) == null) TargetSelector(onPreview = { previewDevice = it })
+            if (DotRoster.find(currentCharacter) == null) {
+                TargetSelector(
+                    targetLabel = targetLabel,
+                    onTargetChanged = { targetLabel = ControlTarget.label() },
+                    onPreview = { previewDevice = it },
+                )
+            }
             Spacer(modifier = Modifier.width(OctopusSpacing.xs))
             Box {
                 IconButton(onClick = { conversationOptionsExpanded = false; moreMenuOpen = true }) {
@@ -1920,12 +1942,21 @@ private fun AgentHomeStatusCard(
     }
 }
 
+private val ImeCompactHeightThreshold = 460.dp
+private val ImeWelcomeTopInset = 12.dp
+private val WelcomeMinTopInset = 72.dp
+private val WelcomeMaxTopInset = 112.dp
+private const val WELCOME_TOP_FRACTION = 0.14f
+
+@Suppress("LongMethod")
 @Composable
 private fun ColumnScope.ChatHomeWorkbench(
     dot: DotMember? = null,
     llmOk: Boolean,
     target: String,
     onUsePrompt: (String) -> Unit,
+    onTargetChanged: () -> Unit = {},
+    onPreview: (DeviceInfo?) -> Unit = {},
 ) {
     val prompts = if (dot != null) listOf(
         HomePrompt(
@@ -1953,9 +1984,12 @@ private fun ColumnScope.ChatHomeWorkbench(
         ),
     )
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-    // Position the empty welcome content within the full conversation canvas.
-    // This spacing is independent of the floating header's measured height.
-    val welcomeInset = (maxHeight * .14f).coerceIn(96.dp, 120.dp)
+    // 软键盘弹出时压缩顶部留白，避免欢迎卡片和快捷指令被输入框裁切。
+    val welcomeInset = if (maxHeight < ImeCompactHeightThreshold) {
+        ImeWelcomeTopInset
+    } else {
+        (maxHeight * WELCOME_TOP_FRACTION).coerceIn(WelcomeMinTopInset, WelcomeMaxTopInset)
+    }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1983,6 +2017,7 @@ private fun ColumnScope.ChatHomeWorkbench(
                 if (dot == null) Spacer(Modifier.height(16.dp))
                 if (dot == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     var tierMenu by remember { mutableStateOf(false) }
+                    var targetMenu by remember { mutableStateOf(false) }
                     var tier by remember { mutableStateOf(AccountConfig.modelTier) }
                     val tierLabel = when (tier) {
                         AccountConfig.TIER_FLASH -> stringResource(R.string.account_tier_flash)
@@ -1994,7 +2029,11 @@ private fun ColumnScope.ChatHomeWorkbench(
                             label = stringResource(R.string.chat_metric_model), value = tierLabel,
                             ok = llmOk, modifier = Modifier.fillMaxWidth(), onClick = { tierMenu = true },
                         )
-                        DropdownMenu(expanded = tierMenu, onDismissRequest = { tierMenu = false }) {
+                        DropdownMenu(
+                            expanded = tierMenu,
+                            onDismissRequest = { tierMenu = false },
+                            containerColor = SurfaceColor,
+                        ) {
                             listOf(
                                 AccountConfig.TIER_FAST to R.string.account_tier_fast,
                                 AccountConfig.TIER_FLASH to R.string.account_tier_flash,
@@ -2002,14 +2041,31 @@ private fun ColumnScope.ChatHomeWorkbench(
                             ).forEach { (t, nameRes) ->
                                 DropdownMenuItem(
                                     text = { Text(stringResource(nameRes)) },
-                                    trailingIcon = { if (t == tier) Icon(Icons.Filled.Check, contentDescription = null, tint = PrimaryColor) },
+                                    trailingIcon = {
+                                        if (t == tier) {
+                                            Icon(Icons.Filled.Check, contentDescription = null, tint = AccentColor)
+                                        }
+                                    },
                                     onClick = { AccountConfig.modelTier = t; tier = t; tierMenu = false },
                                 )
                             }
                         }
                     }
-                    HomeTinyStat(label = stringResource(R.string.chat_metric_target), value = target,
-                        ok = true, modifier = Modifier.weight(1f))
+                    Box(modifier = Modifier.weight(1f)) {
+                        HomeTinyStat(
+                            label = stringResource(R.string.chat_metric_target),
+                            value = target,
+                            ok = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { targetMenu = true },
+                        )
+                        TargetDropdownMenu(
+                            expanded = targetMenu,
+                            onDismiss = { targetMenu = false },
+                            onTargetChanged = onTargetChanged,
+                            onPreview = onPreview,
+                        )
+                    }
                 }
             }
         }
@@ -2211,15 +2267,49 @@ private fun SessionBucket.label(): String = stringResource(
 )
 
 @Composable
-private fun TargetSelector(onPreview: (DeviceInfo?) -> Unit = {}) {
+private fun TargetSelector(
+    targetLabel: String,
+    onTargetChanged: () -> Unit,
+    onPreview: (DeviceInfo?) -> Unit = {},
+) {
+    var menu by remember { mutableStateOf(false) }
+    val remote = remember(targetLabel) { ControlTarget.isRemote() }
+    Box {
+        // 只一个「手机/电脑」复合图标;点击才弹出设备列表。远程时高亮 + 右上角小圆点提示。
+        IconButton(onClick = { menu = true }) {
+            BadgedBox(
+                badge = { if (remote) Badge(containerColor = PrimaryColor, modifier = Modifier.size(7.dp)) }
+            ) {
+                Icon(
+                    Icons.Filled.Devices,
+                    contentDescription = targetLabel,
+                    tint = if (remote) PrimaryColor else TextSecondary,
+                )
+            }
+        }
+        TargetDropdownMenu(
+            expanded = menu,
+            onDismiss = { menu = false },
+            onTargetChanged = onTargetChanged,
+            onPreview = onPreview,
+        )
+    }
+}
+
+private const val DEFAULT_LOOPBACK_PORT = 9527
+
+@Suppress("LongMethod")
+@Composable
+private fun TargetDropdownMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onTargetChanged: () -> Unit,
+    onPreview: (DeviceInfo?) -> Unit = {},
+) {
     val context = LocalContext.current
     val devices by ClawApplication.instance.deviceRegistry.deviceList.collectAsState()
-    var menu by remember { mutableStateOf(false) }
-    var label by remember { mutableStateOf(ControlTarget.label()) }
-    val remote = remember(label) { ControlTarget.isRemote() }
-    val loopbackName = stringResource(R.string.chat_loopback_device)  // 提前取,onClick 内不能调 @Composable
-    // 当前目标打勾(本机 id = "local"),一眼看出 Agent 现在控制的是哪台设备
-    val currentTargetId = remember(label) { ControlTarget.id() }
+    val loopbackName = stringResource(R.string.chat_loopback_device)
+    val currentTargetId = if (expanded) ControlTarget.id() else ControlTarget.id()
     val currentMark: @Composable (String) -> Unit = { id ->
         if (id == currentTargetId) {
             Icon(
@@ -2230,85 +2320,101 @@ private fun TargetSelector(onPreview: (DeviceInfo?) -> Unit = {}) {
             )
         }
     }
-    Box {
-        // 只一个「手机/电脑」复合图标;点击才弹出设备列表。远程时高亮 + 右上角小圆点提示。
-        IconButton(onClick = { menu = true }) {
-            BadgedBox(
-                badge = { if (remote) Badge(containerColor = PrimaryColor, modifier = Modifier.size(7.dp)) }
-            ) {
-                Icon(
-                    Icons.Filled.Devices,
-                    contentDescription = label,
-                    tint = if (remote) PrimaryColor else TextSecondary,
-                )
-            }
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceColor,
+    ) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.chat_target_local_device)) },
+            leadingIcon = {
+                Icon(Icons.Filled.PhoneAndroid, null, modifier = Modifier.size(OctopusIconSize.small))
+            },
+            trailingIcon = { currentMark("local") },
+            onClick = {
+                ControlTarget.setLocal()
+                onTargetChanged()
+                onDismiss()
+                onPreview(null)
+            },
+        )
+        devices.forEach { d ->
+            DropdownMenuItem(
+                text = { Text(d.deviceName) },
+                leadingIcon = {
+                    Icon(Icons.Filled.PhoneAndroid, null, modifier = Modifier.size(OctopusIconSize.small))
+                },
+                trailingIcon = { currentMark(d.deviceId) },
+                onClick = {
+                    ControlTarget.setRemote(d)
+                    onTargetChanged()
+                    onDismiss()
+                    onPreview(d)
+                },
+            )
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.chat_target_local_device)) },
-                leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(OctopusIconSize.small)) },
-                trailingIcon = { currentMark("local") },
-                onClick = { ControlTarget.setLocal(); label = ControlTarget.label(); menu = false; onPreview(null) },
-            )
-            devices.forEach { d ->
-                DropdownMenuItem(
-                    text = { Text(d.deviceName) },
-                    leadingIcon = { Icon(Icons.Filled.PhoneAndroid, contentDescription = null, modifier = Modifier.size(OctopusIconSize.small)) },
-                    trailingIcon = { currentMark(d.deviceId) },
-                    onClick = { ControlTarget.setRemote(d); label = ControlTarget.label(); menu = false; onPreview(d) },
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.settings_remote_pc_title)) },
+            leadingIcon = {
+                Icon(Icons.Filled.Monitor, contentDescription = null, modifier = Modifier.size(OctopusIconSize.small))
+            },
+            onClick = {
+                onDismiss()
+                runCatching {
+                    val intent = android.content.Intent(
+                        context,
+                        com.apk.claw.android.ui.featurescreens.PcRemoteWebrtcActivity::class.java,
+                    )
+                    context.startActivity(intent)
+                }
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.chat_target_virtual_pc)) },
+            leadingIcon = {
+                Icon(
+                    Icons.Filled.DesktopWindows,
+                    contentDescription = null,
+                    modifier = Modifier.size(OctopusIconSize.small),
                 )
-            }
-            // 电脑：远端电脑(WebRTC 远程桌面) + 本地虚拟电脑(桌面模式:本机浏览器桌面 + Agent)
-            HorizontalDivider()
+            },
+            onClick = {
+                onDismiss()
+                runCatching {
+                    val intent = android.content.Intent(
+                        context,
+                        com.apk.claw.android.ui.desktop.DesktopActivity::class.java,
+                    )
+                    context.startActivity(intent)
+                }
+            },
+        )
+        if (BuildConfig.DEBUG) {
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.settings_remote_pc_title)) },
-                leadingIcon = { Icon(Icons.Filled.Monitor, contentDescription = null, modifier = Modifier.size(OctopusIconSize.small)) },
+                text = { Text(stringResource(R.string.chat_loopback)) },
+                leadingIcon = {
+                    Icon(Icons.Filled.Loop, null, modifier = Modifier.size(OctopusIconSize.small))
+                },
+                trailingIcon = { currentMark("loopback") },
                 onClick = {
-                    menu = false
-                    runCatching { context.startActivity(android.content.Intent(context, com.apk.claw.android.ui.featurescreens.PcRemoteWebrtcActivity::class.java)) }
+                    val token = runCatching { ConfigServerManager.getAuthToken() }.getOrNull().orEmpty()
+                    val addr = runCatching { ConfigServerManager.getAddress() }.getOrNull() ?: "127.0.0.1:9527"
+                    val ip = addr.substringBefore(":")
+                    val port = addr.substringAfter(":").toIntOrNull() ?: DEFAULT_LOOPBACK_PORT
+                    ControlTarget.setRemote(
+                        DeviceInfo(
+                            deviceId = "loopback",
+                            deviceName = loopbackName,
+                            ip = ip,
+                            configServerPort = port,
+                            authToken = token,
+                        )
+                    )
+                    onTargetChanged()
+                    onDismiss()
                 },
             )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.chat_target_virtual_pc)) },
-                leadingIcon = { Icon(Icons.Filled.DesktopWindows, contentDescription = null, modifier = Modifier.size(OctopusIconSize.small)) },
-                onClick = {
-                    menu = false
-                    runCatching { context.startActivity(android.content.Intent(context, com.apk.claw.android.ui.desktop.DesktopActivity::class.java)) }
-                },
-            )
-            // 调试：回环目标（远程控制自己，用于单机验证远程路由）
-            if (BuildConfig.DEBUG) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.chat_loopback)) },
-                    // 和其他目标一样有图标,文字才对齐
-                    leadingIcon = {
-                        Icon(
-                            Icons.Filled.Loop,
-                            contentDescription = null,
-                            modifier = Modifier.size(OctopusIconSize.small),
-                        )
-                    },
-                    trailingIcon = { currentMark("loopback") },
-                    onClick = {
-                        val token = runCatching { ConfigServerManager.getAuthToken() }.getOrNull() ?: ""
-                        // ConfigServer 绑定在本机 WiFi IP（非 127.0.0.1），用其真实地址回环
-                        val addr = runCatching { ConfigServerManager.getAddress() }.getOrNull() ?: "127.0.0.1:9527"
-                        val ip = addr.substringBefore(":")
-                        val port = addr.substringAfter(":").toIntOrNull() ?: 9527
-                        ControlTarget.setRemote(
-                            DeviceInfo(
-                                deviceId = "loopback",
-                                deviceName = loopbackName,
-                                ip = ip,
-                                configServerPort = port,
-                                authToken = token,
-                            )
-                        )
-                        label = ControlTarget.label()
-                        menu = false
-                    },
-                )
-            }
         }
     }
 }
