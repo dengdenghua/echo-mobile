@@ -18,4 +18,10 @@
     <string name="continuity_risk_label">风险等级：%1$s</string>
     <string name="continuity_approve_action">批准</string>
     <string name="continuity_deny_action">拒绝</string>
+
+    <string name="personas_sync_host">同步主机角色</string>
+    <string name="personas_synced_badge">主机已同步</string>
+    <string name="personas_sync_result">已同步 %1$d 个角色和 %2$d 个引擎</string>
+    <string name="personas_sync_no_host">请先切换到已配对的桌面/中心环境再同步</string>
+    <string name="personas_sync_failed">主机同步失败：%1$s</string>
 </resources>

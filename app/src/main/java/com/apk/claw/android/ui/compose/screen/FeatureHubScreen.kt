@@ -112,7 +112,6 @@ private val SkillTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints
 private val RoutineTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Routine
 private val CloudTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Cloud
 private val MemoryTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Memory
-private val VideoTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Video
 private val WindowTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Window
 private val BrowserTint get() = com.apk.claw.android.ui.compose.theme.OctopusTints.Browser
 
@@ -126,15 +125,6 @@ private data class CirclePreview(
     val tone: EchoGlassTone,
     val members: String,
     val tagRes: Int,
-)
-
-private val sampleCircles = listOf(
-    CirclePreview(R.string.circle_ai_players, Icons.Filled.SmartToy, EchoGlassTone.BRAND, "1.2k", R.string.circle_tag_hot),
-    CirclePreview(R.string.circle_efficiency, Icons.Filled.Bolt, EchoGlassTone.AMBER, "856", R.string.circle_tag_recommended),
-    CirclePreview(R.string.circle_digital, Icons.Filled.PhoneAndroid, EchoGlassTone.OCEAN, "2.3k", R.string.circle_tag_hot),
-    CirclePreview(R.string.circle_geek, Icons.Filled.Code, EchoGlassTone.GRAPHITE, "634", R.string.circle_tag_new),
-    CirclePreview(R.string.circle_lazy, Icons.Filled.Weekend, EchoGlassTone.LAGOON, "1.8k", R.string.circle_tag_recommended),
-    CirclePreview(R.string.circle_tv_cast, Icons.Filled.Tv, EchoGlassTone.CORAL, "421", R.string.circle_tag_new),
 )
 
 // AgentDiscoveryPost / 灵感发现流数据已迁至 SquareCatalog.kt（服务端 API + 缓存 + 种子回退）。

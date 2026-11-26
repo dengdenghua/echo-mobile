@@ -12,60 +12,10 @@ class EcosystemSyncCatalogTest {
 
     @Test
     fun `parses sync bootstrap with all engines and roles`() {
-        val raw = """
-            {
-              "schema": "echo.sync_bootstrap.v1",
-              "engines": {
-                "schema": "echo.ecosystem_catalog.v1",
-                "revision": "abc123def456",
-                "engines": [
-                  {
-                    "id": "codex",
-                    "display_name": "Codex",
-                    "available": true,
-                    "models": []
-                  },
-                  {
-                    "id": "dsh",
-                    "display_name": "DeepSeek DSH",
-                    "available": true,
-                    "models": ["deepseek-chat", "deepseek-reasoner"],
-                    "default_model": "deepseek-chat",
-                    "profile": "strict"
-                  },
-                  {
-                    "id": "gemini",
-                    "display_name": "Google Gemini",
-                    "available": false,
-                    "reason_code": "not_installed",
-                    "reason": "Install Gemini CLI"
-                  }
-                ]
-              },
-              "roles": {
-                "schema": "echo.role_catalog.v1",
-                "revision": "v3:feedbeef01",
-                "count": 1,
-                "roles": [
-                  {
-                    "id": "coder",
-                    "name": "coder",
-                    "display_name": "研发工程师",
-                    "description": "结构清晰、先读后改",
-                    "default_engine": "dsh",
-                    "tool_groups": ["fs", "git"],
-                    "persona_card": {
-                      "system_prompt": "你是研发工程师",
-                      "greeting": "你好，今天要改哪个模块？",
-                      "style_hint": "简洁直接"
-                    }
-                  }
-                ]
-              }
-            }
-        """.trimIndent()
-
-        val snapshot = EcosystemSyncCatalog.parseBootstrap(JsonParser.parseString(raw).asJsonObject, hostId = "desktop-1")
+        val snapshot = EcosystemSyncCatalog.parseBootstrap(
+            JsonParser.parseString(bootstrapJson()).asJsonObject,
+            hostId = "desktop-1",
+        )
         assertEquals("desktop-1", snapshot.hostId)
         assertEquals("abc123def456", snapshot.engineRevision)
         assertEquals("v3:feedbeef01", snapshot.roleRevision)
@@ -79,6 +29,59 @@ class EcosystemSyncCatalogTest {
         assertEquals("dsh", snapshot.roles[0].defaultEngine)
         assertEquals("你是研发工程师", snapshot.roles[0].systemPrompt)
     }
+
+    private fun bootstrapJson(): String = """
+        {
+          "schema": "echo.sync_bootstrap.v1",
+          "engines": {
+            "schema": "echo.ecosystem_catalog.v1",
+            "revision": "abc123def456",
+            "engines": [
+              {
+                "id": "codex",
+                "display_name": "Codex",
+                "available": true,
+                "models": []
+              },
+              {
+                "id": "dsh",
+                "display_name": "DeepSeek DSH",
+                "available": true,
+                "models": ["deepseek-chat", "deepseek-reasoner"],
+                "default_model": "deepseek-chat",
+                "profile": "strict"
+              },
+              {
+                "id": "gemini",
+                "display_name": "Google Gemini",
+                "available": false,
+                "reason_code": "not_installed",
+                "reason": "Install Gemini CLI"
+              }
+            ]
+          },
+          "roles": {
+            "schema": "echo.role_catalog.v1",
+            "revision": "v3:feedbeef01",
+            "count": 1,
+            "roles": [
+              {
+                "id": "coder",
+                "name": "coder",
+                "display_name": "研发工程师",
+                "description": "结构清晰、先读后改",
+                "default_engine": "dsh",
+                "tool_groups": ["fs", "git"],
+                "persona_card": {
+                  "system_prompt": "你是研发工程师",
+                  "greeting": "你好，今天要改哪个模块？",
+                  "style_hint": "简洁直接"
+                }
+              }
+            ]
+          }
+        }
+    """.trimIndent()
 
     @Test
     fun `mergeHostRoles preserves local cards and replaces stale host roles`() {

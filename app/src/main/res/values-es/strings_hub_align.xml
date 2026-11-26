@@ -18,4 +18,10 @@
     <string name="continuity_risk_label">Riesgo: %1$s</string>
     <string name="continuity_approve_action">Aprobar</string>
     <string name="continuity_deny_action">Denegar</string>
+
+    <string name="personas_sync_host">Sincronizar roles del host</string>
+    <string name="personas_synced_badge">Host sincronizado</string>
+    <string name="personas_sync_result">Sincronizados %1$d roles y %2$d motores</string>
+    <string name="personas_sync_no_host">Cambia primero a un entorno de escritorio o hub emparejado para sincronizar</string>
+    <string name="personas_sync_failed">Error al sincronizar el host: %1$s</string>
 </resources>

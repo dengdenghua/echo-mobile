@@ -106,8 +106,16 @@ private fun HubScreen(initialTab: Int, onBack: () -> Unit, onChatWith: (String) 
         action = {
             when (tab) {
                 HubActivity.TAB_APPS -> MiniAppMarketAction()
-                HubActivity.TAB_PLUGINS -> PluginManageAction()
-                HubActivity.TAB_SKILLS -> SkillsManageAction()
+                HubActivity.TAB_PLUGINS -> HubManageAction(
+                    Icons.Filled.Extension,
+                    R.string.hub_browse_square_plugins,
+                    PluginActivity::class.java,
+                )
+                HubActivity.TAB_SKILLS -> HubManageAction(
+                    Icons.Filled.Build,
+                    R.string.hub_browse_square_skills,
+                    SkillsActivity::class.java,
+                )
             }
         },
     ) {
@@ -290,22 +298,14 @@ internal fun MiniAppMarketAction() {
 }
 
 @Composable
-private fun PluginManageAction() {
+private fun HubManageAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    @androidx.annotation.StringRes contentDescriptionRes: Int,
+    targetActivity: Class<*>,
+) {
     val ctx = LocalContext.current
-    IconButton(onClick = {
-        ctx.startActivity(Intent(ctx, PluginActivity::class.java))
-    }) {
-        Icon(Icons.Filled.Extension, contentDescription = stringResource(R.string.hub_browse_square_plugins), tint = FText)
-    }
-}
-
-@Composable
-private fun SkillsManageAction() {
-    val ctx = LocalContext.current
-    IconButton(onClick = {
-        ctx.startActivity(Intent(ctx, SkillsActivity::class.java))
-    }) {
-        Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.hub_browse_square_skills), tint = FText)
+    IconButton(onClick = { ctx.startActivity(Intent(ctx, targetActivity)) }) {
+        Icon(icon, contentDescription = stringResource(contentDescriptionRes), tint = FText)
     }
 }
 
@@ -327,54 +327,7 @@ private fun ColumnScope.HubPluginsContent() {
             item { FEmpty(stringResource(R.string.hub_plugins_empty)) }
         } else {
             items(plugins, key = { it.manifest.id }) { info ->
-                Surface(
-                    onClick = { ctx.startActivity(Intent(ctx, PluginActivity::class.java)) },
-                    shape = OctopusShape.large,
-                    color = OctopusBackground.cardSurface,
-                    border = BorderStroke(1.dp, OctopusBackground.cardBorder),
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        EchoGlassIconTile(
-                            id = info.manifest.id,
-                            name = info.manifest.name,
-                            tags = listOf(info.manifest.description, info.manifest.type),
-                            kind = EchoEntityKind.PLUGIN,
-                            size = 40.dp,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                info.manifest.name,
-                                color = FText,
-                                fontSize = OctopusType.bodyStrong,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (info.manifest.description.isNotBlank()) {
-                                Text(
-                                    info.manifest.description,
-                                    color = FMuted,
-                                    fontSize = OctopusType.caption,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        FPill(
-                            text = stringResource(
-                                if (info.isLoaded) R.string.hub_plugin_status_loaded
-                                else R.string.hub_plugin_status_available,
-                            ),
-                            color = if (info.isLoaded) OctopusColors.Accent else FMuted,
-                        )
-                    }
-                }
+                HubPluginRow(info) { ctx.startActivity(Intent(ctx, PluginActivity::class.java)) }
             }
         }
         item {
@@ -386,6 +339,61 @@ private fun ColumnScope.HubPluginsContent() {
             HubLinkRow(Icons.Filled.Public, stringResource(R.string.hub_plugins_browse_market)) {
                 ctx.startActivity(Intent(ctx, MiniAppMarketplaceActivity::class.java))
             }
+        }
+    }
+}
+
+@Composable
+private fun HubPluginRow(
+    info: com.apk.claw.android.plugin.PluginInfo,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = OctopusShape.large,
+        color = OctopusBackground.cardSurface,
+        border = BorderStroke(1.dp, OctopusBackground.cardBorder),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            EchoGlassIconTile(
+                id = info.manifest.id,
+                name = info.manifest.name,
+                tags = listOf(info.manifest.description, info.manifest.type),
+                kind = EchoEntityKind.PLUGIN,
+                size = 40.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    info.manifest.name,
+                    color = FText,
+                    fontSize = OctopusType.bodyStrong,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (info.manifest.description.isNotBlank()) {
+                    Text(
+                        info.manifest.description,
+                        color = FMuted,
+                        fontSize = OctopusType.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            FPill(
+                text = stringResource(
+                    if (info.isLoaded) R.string.hub_plugin_status_loaded
+                    else R.string.hub_plugin_status_available,
+                ),
+                color = if (info.isLoaded) OctopusColors.Accent else FMuted,
+            )
         }
     }
 }

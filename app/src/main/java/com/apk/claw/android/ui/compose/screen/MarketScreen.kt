@@ -354,7 +354,12 @@ private fun MyStuffRow(
     ) {
         MyStuffPill(Icons.Filled.Bolt, stringResource(R.string.market_mine_skills), Modifier.weight(1f), onMySkills)
         if (onMyPlugins != null) {
-            MyStuffPill(Icons.Filled.Extension, stringResource(R.string.hub_tab_plugins), Modifier.weight(1f), onMyPlugins)
+            MyStuffPill(
+                Icons.Filled.Extension,
+                stringResource(R.string.hub_tab_plugins),
+                Modifier.weight(1f),
+                onMyPlugins,
+            )
         }
         MyStuffPill(Icons.Filled.Apps, stringResource(R.string.market_mine_apps), Modifier.weight(1f), onMyApps)
     }

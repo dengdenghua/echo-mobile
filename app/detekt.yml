@@ -12,6 +12,8 @@ style:
     # 已提取到具名常量声明(如 val ScrimColor = Color(0x..))的字面量视为合规——
     # 否则"提成命名常量"这条 detekt 自己的建议反而无法满足。
     ignorePropertyDeclaration: true
+  MaxLineLength:
+    excludes: ['**/*.generated.kt']
 
 complexity:
   LongParameterList:

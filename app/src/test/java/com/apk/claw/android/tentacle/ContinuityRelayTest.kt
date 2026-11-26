@@ -10,61 +10,7 @@ class ContinuityRelayTest {
 
     @Test
     fun parsesFullSnapshotIncludingApprovalsStallsHandoffsAndTasks() {
-        val raw = """
-            {
-              "schema": "echo.continuity.v1",
-              "pending_approvals": [
-                {
-                  "item_id": "approval:apr_99",
-                  "kind": "approval_request",
-                  "run_id": "run-mobile-sync",
-                  "title": "Deploy App Package",
-                  "phase": "awaiting_approval",
-                  "summary": "Allow app.storage permission",
-                  "status": "pending",
-                  "source_device": "desktop",
-                  "target_devices": ["pixel-9"],
-                  "risk_level": "high",
-                  "approval_id": "apr_99"
-                }
-              ],
-              "active_tasks": [
-                {
-                  "item_id": "progress:run-1",
-                  "kind": "task_progress",
-                  "run_id": "run-1",
-                  "title": "Build Echo Suite",
-                  "phase": "verifying",
-                  "status": "running"
-                }
-              ],
-              "stall_alerts": [
-                {
-                  "item_id": "stall:run-2",
-                  "kind": "stall_alert",
-                  "run_id": "run-2",
-                  "title": "Long Research",
-                  "summary": "Waiting for approval",
-                  "status": "stalled",
-                  "stalled_seconds": 180.5
-                }
-              ],
-              "handoffs": [
-                {
-                  "item_id": "handoff:h_1",
-                  "kind": "handoff",
-                  "run_id": "run-3",
-                  "title": "Review on Phone",
-                  "target_devices": ["pixel-9"],
-                  "route": "/device-tasks",
-                  "status": "handoff_ready"
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val obj = JsonParser.parseString(raw).asJsonObject
-        val snap = ContinuityRelay.parseSnapshot(obj)
+        val snap = ContinuityRelay.parseSnapshot(JsonParser.parseString(fullSnapshotJson()).asJsonObject)
 
         assertEquals("echo.continuity.v1", snap.schema)
         assertTrue(snap.hasActionableItems)
@@ -79,6 +25,59 @@ class ContinuityRelayTest {
         assertEquals(1, snap.handoffs.size)
         assertEquals("/device-tasks", snap.handoffs[0].route)
     }
+
+    private fun fullSnapshotJson(): String = """
+        {
+          "schema": "echo.continuity.v1",
+          "pending_approvals": [
+            {
+              "item_id": "approval:apr_99",
+              "kind": "approval_request",
+              "run_id": "run-mobile-sync",
+              "title": "Deploy App Package",
+              "phase": "awaiting_approval",
+              "summary": "Allow app.storage permission",
+              "status": "pending",
+              "source_device": "desktop",
+              "target_devices": ["pixel-9"],
+              "risk_level": "high",
+              "approval_id": "apr_99"
+            }
+          ],
+          "active_tasks": [
+            {
+              "item_id": "progress:run-1",
+              "kind": "task_progress",
+              "run_id": "run-1",
+              "title": "Build Echo Suite",
+              "phase": "verifying",
+              "status": "running"
+            }
+          ],
+          "stall_alerts": [
+            {
+              "item_id": "stall:run-2",
+              "kind": "stall_alert",
+              "run_id": "run-2",
+              "title": "Long Research",
+              "summary": "Waiting for approval",
+              "status": "stalled",
+              "stalled_seconds": 180.5
+            }
+          ],
+          "handoffs": [
+            {
+              "item_id": "handoff:h_1",
+              "kind": "handoff",
+              "run_id": "run-3",
+              "title": "Review on Phone",
+              "target_devices": ["pixel-9"],
+              "route": "/device-tasks",
+              "status": "handoff_ready"
+            }
+          ]
+        }
+    """.trimIndent()
 
     @Test
     fun handlesNullAndEmptySnapshotsSafely() {

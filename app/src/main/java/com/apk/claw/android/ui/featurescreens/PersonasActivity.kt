@@ -135,7 +135,11 @@ private fun PersonasScreen(onBack: () -> Unit) {
                     }
                 },
             ) {
-                Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.personas_sync_host), tint = FText)
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = stringResource(R.string.personas_sync_host),
+                    tint = FText,
+                )
             }
             IconButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }) {
                 Icon(Icons.Filled.Upload, contentDescription = stringResource(R.string.personas_import), tint = FText)

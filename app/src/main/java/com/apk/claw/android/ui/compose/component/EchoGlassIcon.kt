@@ -186,37 +186,39 @@ object EchoEntityIconResolver {
     fun resolve(
         id: String? = null,
         name: String? = null,
-        category: String? = null,
-        tags: List<String> = emptyList(),
         kind: EchoEntityKind = EchoEntityKind.PLUGIN,
         iconKey: String? = null,
+        meta: EchoIconMetadata = EchoIconMetadata(),
     ): EchoGlassSpec {
-        for (candidate in listOf(iconKey, id)) {
-            val exactKey = candidate?.trim()?.lowercase()
-            if (!exactKey.isNullOrEmpty()) {
-                EchoGlassIconSpec.exactEntityIcons[exactKey]?.let { return toSpec(it) }
-            }
-        }
+        val exactMatch = listOf(iconKey, id)
+            .asSequence()
+            .mapNotNull { it?.trim()?.lowercase() }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { EchoGlassIconSpec.exactEntityIcons[it] }
+            .firstOrNull()
+        val primaryMatch = exactMatch ?: firstSemanticMatch(listOf(id, name, iconKey))
+        val matched = primaryMatch ?: firstSemanticMatch(listOf(meta.category) + meta.tags)
+        return toSpec(matched ?: defaultForKind(kind))
+    }
 
-        val primaryText = normalizeSearchText(listOf(id, name, iconKey))
-        if (primaryText.isNotEmpty()) {
-            EchoGlassIconSpec.semanticRules.firstOrNull { (regex, _) -> regex.containsMatchIn(primaryText) }
-                ?.let { (_, kt) -> return toSpec(kt) }
-        }
-
-        val secondaryText = normalizeSearchText(listOf(category) + tags)
-        if (secondaryText.isNotEmpty()) {
-            EchoGlassIconSpec.semanticRules.firstOrNull { (regex, _) -> regex.containsMatchIn(secondaryText) }
-                ?.let { (_, kt) -> return toSpec(kt) }
-        }
-
-        return toSpec(defaultForKind(kind))
+    private fun firstSemanticMatch(parts: List<String?>): GeneratedKeyTone? {
+        val text = normalizeSearchText(parts)
+        if (text.isEmpty()) return null
+        return EchoGlassIconSpec.semanticRules
+            .firstOrNull { (regex, _) -> regex.containsMatchIn(text) }
+            ?.second
     }
 
     fun specForKey(key: String, tone: EchoGlassTone): EchoGlassSpec =
         toSpec(GeneratedKeyTone(key, tone.id))
 }
 
+data class EchoIconMetadata(
+    val category: String? = null,
+    val tags: List<String> = emptyList(),
+)
+
+private const val CENTER_X_RATIO = 0.5f
 private const val SQUIRCLE_RADIUS_PERCENT = 23
 private const val SQUIRCLE_CORNER_RATIO = 0.225f
 private const val TOP_DOME_ALPHA = 0.36f
@@ -247,10 +249,9 @@ fun EchoGlassIconTile(
         EchoEntityIconResolver.resolve(
             id = id,
             name = name,
-            category = category,
-            tags = tags,
             kind = kind,
             iconKey = iconKey,
+            meta = EchoIconMetadata(category = category, tags = tags),
         )
     }
     EchoGlassIconTile(spec = spec, size = size, modifier = modifier)
@@ -282,50 +283,7 @@ fun EchoGlassIconTile(
             .clip(shape),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            val cornerPx = minOf(w, h) * SQUIRCLE_CORNER_RATIO
-            val corner = CornerRadius(cornerPx, cornerPx)
-
-            drawRoundRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(spec.tone.top, spec.tone.mid, spec.tone.bottom),
-                    start = Offset.Zero,
-                    end = Offset(w, h),
-                ),
-                cornerRadius = corner,
-            )
-
-            drawRoundRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = TOP_DOME_ALPHA), Color.Transparent),
-                    center = Offset(w * 0.5f, h * TOP_DOME_Y_RATIO),
-                    radius = w * TOP_DOME_RADIUS_RATIO,
-                ),
-                cornerRadius = corner,
-            )
-
-            drawRoundRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.White.copy(alpha = BOTTOM_BOUNCE_ALPHA), Color.Transparent),
-                    center = Offset(w * 0.5f, h * BOTTOM_BOUNCE_Y_RATIO),
-                    radius = w * BOTTOM_BOUNCE_RADIUS_RATIO,
-                ),
-                cornerRadius = corner,
-            )
-
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = RIM_TOP_ALPHA),
-                        Color.White.copy(alpha = RIM_BOTTOM_ALPHA),
-                    ),
-                ),
-                cornerRadius = corner,
-                style = Stroke(width = 1.dp.toPx()),
-            )
-        }
+        EchoGlassIconTileCanvas(spec = spec)
 
         Icon(
             imageVector = spec.icon,
@@ -340,6 +298,54 @@ fun EchoGlassIconTile(
             contentDescription = null,
             tint = PEARL_GLYPH_WHITE,
             modifier = Modifier.size(glyphSize),
+        )
+    }
+}
+
+@Composable
+private fun EchoGlassIconTileCanvas(spec: EchoGlassSpec) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = this.size.width
+        val h = this.size.height
+        val cornerPx = minOf(w, h) * SQUIRCLE_CORNER_RATIO
+        val corner = CornerRadius(cornerPx, cornerPx)
+
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(spec.tone.top, spec.tone.mid, spec.tone.bottom),
+                start = Offset.Zero,
+                end = Offset(w, h),
+            ),
+            cornerRadius = corner,
+        )
+
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = TOP_DOME_ALPHA), Color.Transparent),
+                center = Offset(w * CENTER_X_RATIO, h * TOP_DOME_Y_RATIO),
+                radius = w * TOP_DOME_RADIUS_RATIO,
+            ),
+            cornerRadius = corner,
+        )
+
+        drawRoundRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = BOTTOM_BOUNCE_ALPHA), Color.Transparent),
+                center = Offset(w * CENTER_X_RATIO, h * BOTTOM_BOUNCE_Y_RATIO),
+                radius = w * BOTTOM_BOUNCE_RADIUS_RATIO,
+            ),
+            cornerRadius = corner,
+        )
+
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = RIM_TOP_ALPHA),
+                    Color.White.copy(alpha = RIM_BOTTOM_ALPHA),
+                ),
+            ),
+            cornerRadius = corner,
+            style = Stroke(width = 1.dp.toPx()),
         )
     }
 }

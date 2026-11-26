@@ -57,6 +57,7 @@ import com.apk.claw.android.R
 import com.apk.claw.android.ui.compose.component.EchoEntityIconResolver
 import com.apk.claw.android.ui.compose.component.EchoEntityKind
 import com.apk.claw.android.ui.compose.component.EchoGlassIconTile
+import com.apk.claw.android.ui.compose.component.EchoIconMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -159,8 +160,10 @@ fun TvLauncherCard(
         EchoEntityIconResolver.resolve(
             id = item.id,
             name = item.title,
-            tags = if (item.subtitle.isNotBlank()) listOf(item.subtitle) else emptyList(),
             kind = kind,
+            meta = EchoIconMetadata(
+                tags = if (item.subtitle.isNotBlank()) listOf(item.subtitle) else emptyList(),
+            ),
         )
     }
     val scale by animateFloatAsState(

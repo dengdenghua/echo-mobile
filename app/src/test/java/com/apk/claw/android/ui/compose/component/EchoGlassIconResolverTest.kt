@@ -60,18 +60,16 @@ class EchoGlassIconResolverTest {
     private fun resolvePair(
         id: String? = null,
         name: String? = null,
-        category: String? = null,
-        tags: List<String> = emptyList(),
         kind: EchoEntityKind = EchoEntityKind.PLUGIN,
         iconKey: String? = null,
+        meta: EchoIconMetadata = EchoIconMetadata(),
     ): Pair<String, EchoGlassTone> {
         val spec = EchoEntityIconResolver.resolve(
             id = id,
             name = name,
-            category = category,
-            tags = tags,
             kind = kind,
             iconKey = iconKey,
+            meta = meta,
         )
         return spec.key to spec.tone
     }

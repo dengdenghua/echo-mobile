@@ -502,13 +502,15 @@ object PersonaStore {
         return roles.size
     }
 
+    private const val MAX_HOST_SLUG_LENGTH = 40
+
     /** Build payload compatible with ``POST /api/agents`` to publish a local persona to the host. */
     fun buildHostAgentCreateBody(persona: Persona): JSONObject {
         val rawSlug = persona.id
             .lowercase()
             .replace(Regex("[^a-z0-9_-]"), "-")
             .trim('-')
-            .take(40)
+            .take(MAX_HOST_SLUG_LENGTH)
         val safeName = if (rawSlug.length >= 2 && rawSlug[0].isLetterOrDigit()) rawSlug else "mobile-persona"
         return JSONObject().apply {
             put("name", safeName)

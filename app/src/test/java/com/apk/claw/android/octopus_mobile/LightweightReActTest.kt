@@ -29,7 +29,7 @@ import java.util.concurrent.TimeUnit
  *  - 工具异常被捕获
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], qualifiers = "zh")
 class LightweightReActTest {
 
     private lateinit var server: MockWebServer

@@ -155,7 +155,10 @@ internal object DotRepository {
         val host = UUID.nameUUIDFromBytes(DotEnvironmentStore.address(environment).trim().trimEnd('/').toByteArray())
         val key = "dot_runtime_conversation_${environment.id}_${host}_$sessionId"
         val conversationId = KVUtils.getString(key, "").ifBlank { UUID.randomUUID().toString().also { KVUtils.putString(key, it) } }
-        val chosenEngine = executionEngine?.trim().orEmpty().ifBlank { EcosystemSyncStore.selectedEngine(environment.id) }
+        val chosenEngine = executionEngine
+            ?.trim()
+            .orEmpty()
+            .ifBlank { EcosystemSyncStore.selectedEngine(environment.id) }
         val contextMap = buildMap<String, Any> {
             put("agent", member.agentId)
             put("page_agent_memory_mode", "write_allowed")

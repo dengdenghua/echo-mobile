@@ -69,8 +69,8 @@ object ToolIcons {
         EchoEntityIconResolver.resolve(
             id = name,
             name = name,
-            tags = if (desc.isNotBlank()) listOf(desc) else emptyList(),
             kind = EchoEntityKind.SKILL,
+            meta = EchoIconMetadata(tags = if (desc.isNotBlank()) listOf(desc) else emptyList()),
         )
 
     /** The icon for a tool, by its registry name. */

@@ -18,4 +18,10 @@
     <string name="continuity_risk_label">위험도: %1$s</string>
     <string name="continuity_approve_action">승인</string>
     <string name="continuity_deny_action">거부</string>
+
+    <string name="personas_sync_host">호스트 역할 동기화</string>
+    <string name="personas_synced_badge">호스트 동기화됨</string>
+    <string name="personas_sync_result">역할 %1$d개와 엔진 %2$d개를 동기화했습니다</string>
+    <string name="personas_sync_no_host">동기화하려면 먼저 페어링된 데스크톱/허브 환경으로 전환하세요</string>
+    <string name="personas_sync_failed">호스트 동기화 실패: %1$s</string>
 </resources>

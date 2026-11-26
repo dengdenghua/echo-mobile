@@ -995,36 +995,48 @@ private fun ContinuityItemCard(
                 Text(item.summary, color = FSub, fontSize = OctopusType.caption, lineHeight = CaptionLineHeight)
             }
             if (showApprovalButtons) {
-                Spacer(Modifier.height(OctopusSpacing.xs))
-                Row(horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.sm), modifier = Modifier.fillMaxWidth()) {
-                    SecondaryButton(
-                        stringResource(R.string.continuity_deny_action),
-                        enabled = !busy,
-                        color = FError,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        perform("continuity_decide", ContinuityRelay.buildDecisionArgs(item.approvalId, false))
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            perform("continuity_decide", ContinuityRelay.buildDecisionArgs(item.approvalId, true))
-                        },
-                        enabled = !busy,
-                        shape = OctopusShape.small,
-                        border = BorderStroke(1.dp, OctopusColors.Accent),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OctopusColors.Accent),
-                        contentPadding = PaddingValues(horizontal = OctopusSpacing.md, vertical = OctopusSpacing.sm),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(
-                            stringResource(R.string.continuity_approve_action),
-                            fontSize = OctopusType.label,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
+                ContinuityApprovalActions(item.approvalId, busy, perform)
             }
+        }
+    }
+}
+
+@Composable
+private fun ContinuityApprovalActions(
+    approvalId: String,
+    busy: Boolean,
+    perform: TaskCommand,
+) {
+    Spacer(Modifier.height(OctopusSpacing.xs))
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(OctopusSpacing.sm),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        SecondaryButton(
+            stringResource(R.string.continuity_deny_action),
+            enabled = !busy,
+            color = FError,
+            modifier = Modifier.weight(1f),
+        ) {
+            perform("continuity_decide", ContinuityRelay.buildDecisionArgs(approvalId, false))
+        }
+        OutlinedButton(
+            onClick = {
+                perform("continuity_decide", ContinuityRelay.buildDecisionArgs(approvalId, true))
+            },
+            enabled = !busy,
+            shape = OctopusShape.small,
+            border = BorderStroke(1.dp, OctopusColors.Accent),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = OctopusColors.Accent),
+            contentPadding = PaddingValues(horizontal = OctopusSpacing.md, vertical = OctopusSpacing.sm),
+            modifier = Modifier.weight(1f),
+        ) {
+            Text(
+                stringResource(R.string.continuity_approve_action),
+                fontSize = OctopusType.label,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }

@@ -18,6 +18,10 @@ data class FloatingCompanionSnapshot(
 
 object FloatingCompanionProjector {
 
+    private const val MAX_ENGINE_LABEL_LENGTH = 20
+    private const val MAX_ROLE_LABEL_LENGTH = 32
+    private const val MAX_APPROVAL_DETAIL_LENGTH = 48
+
     fun formatEngineLabel(engineId: String): String {
         val key = engineId.trim().lowercase(Locale.ROOT)
         return when (key) {
@@ -29,7 +33,7 @@ object FloatingCompanionProjector {
             "gemini" -> "Gemini"
             "echo", "echo_native" -> "Echo"
             "auto" -> "Auto"
-            else -> engineId.trim().take(20)
+            else -> engineId.trim().take(MAX_ENGINE_LABEL_LENGTH)
         }
     }
 
@@ -40,7 +44,7 @@ object FloatingCompanionProjector {
         pendingApprovalCount: Int,
         firstApprovalTitle: String = "",
     ): FloatingCompanionSnapshot {
-        val roleLabel = personaName.trim().take(32)
+        val roleLabel = personaName.trim().take(MAX_ROLE_LABEL_LENGTH)
         val normalizedEngine = engineId.trim()
         val engineLabel = formatEngineLabel(normalizedEngine)
         val count = pendingApprovalCount.coerceAtLeast(0)
@@ -55,7 +59,7 @@ object FloatingCompanionProjector {
         val statusBadge = when {
             count > 0 -> {
                 val head = "待确认($count)"
-                val detail = firstApprovalTitle.trim().take(48)
+                val detail = firstApprovalTitle.trim().take(MAX_APPROVAL_DETAIL_LENGTH)
                 if (detail.isNotBlank()) "$head · $detail" else head
             }
             !a11yRunning -> if (roleEngine.isNotBlank()) "未开启无障碍 · $roleEngine" else "未开启无障碍"

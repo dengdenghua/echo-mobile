@@ -109,11 +109,11 @@ object ContinuityRelay {
         }
     }
 
-    private fun JsonObject.optString(key: String): String {
-        val el = get(key) ?: return ""
-        if (el.isJsonNull || !el.isJsonPrimitive) return ""
-        return runCatching { el.asString }.getOrElse { "" }
-    }
+    private fun JsonObject.optString(key: String): String =
+        get(key)
+            ?.takeIf { !it.isJsonNull && it.isJsonPrimitive }
+            ?.let { el -> runCatching { el.asString }.getOrElse { "" } }
+            .orEmpty()
 
     private fun JsonObject.optStringList(key: String): List<String> {
         val arr = get(key)?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()

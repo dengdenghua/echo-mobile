@@ -5,6 +5,7 @@ import androidx.annotation.StringRes
 import com.apk.claw.android.ClawApplication
 import com.apk.claw.android.R
 import com.apk.claw.android.utils.XLog
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 
 /** Screenshot-based goal verification; missing evidence remains unverified. */
@@ -63,7 +64,34 @@ object GoalVerifier {
 
     fun unverified(reason: String) = Verdict(Status.UNVERIFIED, reason)
 
-    private fun text(@StringRes id: Int, vararg args: Any): String = ClawApplication.instance.getString(id, *args)
+    private fun text(@StringRes id: Int, vararg args: Any): String = try {
+        ClawApplication.instance.getString(id, *args)
+    } catch (_: UninitializedPropertyAccessException) {
+        fallbackText(id, *args)
+    } catch (_: NullPointerException) {
+        fallbackText(id, *args)
+    }
+
+    private val fallbackTemplates = mapOf(
+        R.string.goal_reason_not_checked to "未核验",
+        R.string.goal_reason_check_off to "未开启视觉核验或缺少模型配置",
+        R.string.goal_reason_no_screenshot to "未能获取截图，请检查目标设备",
+        R.string.goal_reason_interrupted to "目标校验超时或中断，请检查实际结果",
+        R.string.goal_reason_missing_input to "缺少任务目标、截图或视觉模型配置",
+        R.string.goal_reason_unavailable to "目标校验暂不可用，请检查实际结果",
+        R.string.goal_reason_no_verdict to "视觉模型未给出明确判断",
+        R.string.goal_reason_no_result to "未返回核验结果",
+        R.string.goal_present_not_achieved to "目标尚未完成：%1\$s\n\n执行反馈：%2\$s",
+        R.string.goal_present_unverified to "结果待核验：%1\$s\n\n执行反馈：%2\$s",
+        R.string.goal_label_achieved to "目标已完成",
+        R.string.goal_label_not_achieved to "目标尚未完成",
+        R.string.goal_label_unverified to "结果待核验",
+    )
+
+    private fun fallbackText(@StringRes id: Int, vararg args: Any): String {
+        val template = fallbackTemplates[id].orEmpty()
+        return if (args.isEmpty()) template else String.format(Locale.ROOT, template, *args)
+    }
 
     @Suppress("TooGenericExceptionCaught") // Model/bitmap boundary; cancellation is propagated separately.
     suspend fun verify(goal: String, screenshot: Bitmap?): Verdict {
