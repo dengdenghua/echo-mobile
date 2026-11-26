@@ -67,4 +67,15 @@ class ApprovalGateTest {
         val decision = gate.check("tap", emptyMap(), ApprovalRisk.HIGH, PermissionMode.DEFAULT)
         assertFalse(decision.approved)
     }
+
+    @Test
+    fun `plan mode blocks real mutating and high risk tools`() {
+        val gate = ApprovalGate(RuleBasedProvider(AutoApproveProvider()))
+        for (tool in listOf("file_ops", "run_python", "run_shell", "browser_evaluate", "ssh_exec")) {
+            val d = gate.check(tool, emptyMap(), ApprovalRisk.HIGH, PermissionMode.PLAN)
+            assertFalse("PLAN mode must block $tool", d.approved)
+        }
+        val dynamicMcp = gate.check("mcp_custom_exec", emptyMap(), ApprovalRisk.HIGH, PermissionMode.PLAN)
+        assertFalse("PLAN mode must block any HIGH-risk dynamic tool", dynamicMcp.approved)
+    }
 }

@@ -369,7 +369,10 @@ class TaskOrchestrator(
                         val params = response.entries
                             .filter { it.key != "tool" && it.value != null }
                             .associate { it.key.toString() to it.value as Any }
-                        val toolResult = ToolRegistry.getInstance().executeTool(toolName, params)
+                        val registry = ToolRegistry.getInstance()
+                        val toolResult = registry.withUntrustedSource {
+                            registry.executeTool(toolName, params)
+                        }
                         val resultText = if (toolResult.isSuccess) {
                             "✓ " + (toolResult.data ?: "done")
                         } else {
@@ -400,6 +403,7 @@ class TaskOrchestrator(
 
         var needsRebuild = false
         var queueFull = false
+        var shouldStartExecution = false
         synchronized(scheduleLock) {
             val cur = currentTask
             // 判断是否需要抢占当前任务
@@ -417,9 +421,10 @@ class TaskOrchestrator(
                 }
                 queueFull = true
             } else {
-                // 如果当前无任务在执行，立即调度
+                // 仅当队列原本空闲或刚完成抢占时才触发执行；排在当前任务之后时交由当前任务结束回调接力调度
                 if (cur == null || currentTask == null) {
                     startNextTask()
+                    shouldStartExecution = (currentTask != null)
                 }
             }
         }
@@ -427,7 +432,7 @@ class TaskOrchestrator(
         // 锁外重建 AgentService（shutdown + create 含 I/O，不能在 scheduleLock 内执行）
         if (needsRebuild) rebuildAgentService()
 
-        if (queueFull) return
+        if (queueFull || !shouldStartExecution) return
 
         // ── 执行当前任务（在锁外执行以避免死锁） ──
         executeCurrentTask()

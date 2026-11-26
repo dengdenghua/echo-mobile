@@ -119,6 +119,11 @@ class ToolResult private constructor(
             ToolResult(true, data, null, null, null, null, null, null, null, null, null, planJson)
     }
 
+    fun withData(newData: String): ToolResult = ToolResult(
+        isSuccess, newData, error, imageBase64, htmlContent, errorCode, errorLine,
+        filePath, diff, formData, textBody, planJson,
+    )
+
     override fun toString(): String = when {
         planJson != null -> "ToolResult{success=$isSuccess, data='$data', planJson=${planJson.length}chars}"
         formData != null -> "ToolResult{success=$isSuccess, data='$data', formData=${formData.length}chars}"

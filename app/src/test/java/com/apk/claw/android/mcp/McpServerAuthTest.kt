@@ -76,4 +76,54 @@ class McpServerAuthTest {
         // 通过 loopback 可达即可；绑定地址由 McpBindPolicy 决定（见 McpBindPolicyTest）
         assertEquals(200, post("Bearer good"))
     }
+
+    @Test
+    fun `cors restricts public origins and echoes lan origins`() {
+        fun postWithOrigin(origin: String): okhttp3.Response {
+            val request = Request.Builder()
+                .url("http://127.0.0.1:${server.listeningPort}/mcp")
+                .header("Authorization", "Bearer good")
+                .header("Origin", origin)
+                .post("""{"jsonrpc":"2.0","id":1,"method":"ping"}""".toRequestBody("application/json".toMediaType()))
+                .build()
+            return client.newCall(request).execute()
+        }
+
+        postWithOrigin("https://evil.example").use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals(null, resp.header("Access-Control-Allow-Origin"))
+        }
+        postWithOrigin("http://192.168.1.42:3000").use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("http://192.168.1.42:3000", resp.header("Access-Control-Allow-Origin"))
+        }
+    }
+
+    @Test
+    fun `sessions are bounded and stale sessions are evicted on ttl`() {
+        fun postSession(sid: String): String? {
+            val request = Request.Builder()
+                .url("http://127.0.0.1:${server.listeningPort}/mcp?sessionId=$sid")
+                .header("Authorization", "Bearer good")
+                .post("""{"jsonrpc":"2.0","id":1,"method":"ping"}""".toRequestBody("application/json".toMediaType()))
+                .build()
+            return client.newCall(request).execute().use { resp ->
+                resp.body?.string()
+                resp.header("Mcp-Session-Id")
+            }
+        }
+
+        assertEquals("s-1", postSession("s-1"))
+        assertEquals(1, server.activeSessionCount())
+
+        now += McpServer.SESSION_TTL_MS + 1L
+        assertEquals("s-fresh", postSession("s-fresh"))
+        assertEquals(1, server.activeSessionCount())
+
+        for (i in 1..80) {
+            now += 1L
+            postSession("cap-$i")
+        }
+        assertEquals(McpServer.MAX_SESSIONS, server.activeSessionCount())
+    }
 }

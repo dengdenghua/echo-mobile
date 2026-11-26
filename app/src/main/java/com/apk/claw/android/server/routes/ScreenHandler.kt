@@ -5,6 +5,7 @@ import com.apk.claw.android.server.RemoteControlIndicator
 import com.apk.claw.android.server.ScreenCaptureManager
 import com.apk.claw.android.server.StreamTicketStore
 import com.apk.claw.android.service.ClawAccessibilityService
+import com.apk.claw.android.utils.SecretRedactor
 import com.google.gson.JsonObject
 import fi.iki.elonen.NanoHTTPD
 import java.io.PipedInputStream
@@ -125,74 +126,91 @@ class ScreenHandler(
             )
         }
 
-        val quality = session.parms["quality"]?.toIntOrNull() ?: 65
-        val maxWidth = session.parms["maxWidth"]?.toIntOrNull() ?: 900
-        // fps 上限 30,默认 20; 节流由 ScreenCaptureManager.THROTTLE_MS=33 兜底
-        val fps = session.parms["fps"]?.toIntOrNull()?.coerceIn(1, 30) ?: 20
-        val frameIntervalMs = (1000L / fps)
-
-        val boundary = "octopus_mjpeg_boundary"
-        val contentType = "multipart/x-mixed-replace; boundary=$boundary"
-
-        val pipe = PipedInputStream(PIPE_BUFFER_BYTES)
-        val pipeOut = PipedOutputStream(pipe)
-
-        // 后台线程写帧
         val viewerSource = ctx.sourceOf(session)
-        RemoteControlIndicator.onViewerStarted(viewerSource)
-        // 最近一次成功写帧的时刻;看门狗据此判断客户端是否停读(写阻塞)。
-        val lastProgressMs = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
-        val writer = Thread({
-            try {
-                while (!Thread.currentThread().isInterrupted) {
-                    val jpeg = screenCaptureManager.captureScaledJpeg(maxWidth, quality)
-                    if (jpeg != null && jpeg.isNotEmpty()) {
-                        pipeOut.write("--$boundary\r\n".toByteArray())
-                        pipeOut.write("Content-Type: image/jpeg\r\n".toByteArray())
-                        pipeOut.write("Content-Length: ${jpeg.size}\r\n\r\n".toByteArray())
-                        pipeOut.write(jpeg)
-                        pipeOut.write("\r\n".toByteArray())
-                        pipeOut.flush()
-                        lastProgressMs.set(System.currentTimeMillis())
+        var indicatorStarted = false
+        var streamHandedOff = false
+        try {
+            val quality = session.parms["quality"]?.toIntOrNull() ?: 65
+            val maxWidth = session.parms["maxWidth"]?.toIntOrNull() ?: 900
+            // fps 上限 30,默认 20; 节流由 ScreenCaptureManager.THROTTLE_MS=33 兜底
+            val fps = session.parms["fps"]?.toIntOrNull()?.coerceIn(1, 30) ?: 20
+            val frameIntervalMs = (1000L / fps)
+
+            val boundary = "octopus_mjpeg_boundary"
+            val contentType = "multipart/x-mixed-replace; boundary=$boundary"
+
+            val pipe = PipedInputStream(PIPE_BUFFER_BYTES)
+            val pipeOut = PipedOutputStream(pipe)
+
+            // 后台线程写帧
+            RemoteControlIndicator.onViewerStarted(viewerSource)
+            indicatorStarted = true
+            // 最近一次成功写帧的时刻;看门狗据此判断客户端是否停读(写阻塞)。
+            val lastProgressMs = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+            val writer = Thread({
+                try {
+                    while (!Thread.currentThread().isInterrupted) {
+                        val jpeg = screenCaptureManager.captureScaledJpeg(maxWidth, quality)
+                        if (jpeg != null && jpeg.isNotEmpty()) {
+                            pipeOut.write("--$boundary\r\n".toByteArray())
+                            pipeOut.write("Content-Type: image/jpeg\r\n".toByteArray())
+                            pipeOut.write("Content-Length: ${jpeg.size}\r\n\r\n".toByteArray())
+                            pipeOut.write(jpeg)
+                            pipeOut.write("\r\n".toByteArray())
+                            pipeOut.flush()
+                            lastProgressMs.set(System.currentTimeMillis())
+                        }
+                        Thread.sleep(frameIntervalMs)
                     }
-                    Thread.sleep(frameIntervalMs)
+                } catch (_: java.io.IOException) {
+                    // 客户端断开 / 被看门狗中断(InterruptedIOException)
+                } catch (_: InterruptedException) {
+                    // 正常停止
+                } finally {
+                    try { pipeOut.close() } catch (_: Exception) {}
+                    mjpegStreamLock.release()
+                    RemoteControlIndicator.onViewerEnded(viewerSource)
                 }
-            } catch (_: java.io.IOException) {
-                // 客户端断开 / 被看门狗中断(InterruptedIOException)
-            } catch (_: InterruptedException) {
-                // 正常停止
-            } finally {
-                try { pipeOut.close() } catch (_: Exception) {}
+            }, "MJPEG-Stream").apply { isDaemon = true }
+
+            // 卡死看门狗:客户端停读会让 PipedOutputStream.write 永久阻塞,写线程占住信号量许可
+            // 不释放 → 2 路占满后所有后续流恒 429。超过 STALL_TIMEOUT 无写进展则中断写线程
+            // (其阻塞在 Object.wait 上,interrupt 会抛 InterruptedIOException 解除)并关流。
+            val watchdog = Thread({
+                try {
+                    while (writer.isAlive) {
+                        Thread.sleep(WATCHDOG_TICK_MS)
+                        if (System.currentTimeMillis() - lastProgressMs.get() > STALL_TIMEOUT_MS) {
+                            writer.interrupt()
+                            try { pipe.close() } catch (_: Exception) {}
+                            break
+                        }
+                    }
+                } catch (_: InterruptedException) {
+                    // 写线程已结束
+                }
+            }, "MJPEG-Watchdog").apply { isDaemon = true }
+
+            writer.start()
+            streamHandedOff = true
+            watchdog.start()
+
+            val response = NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.OK, contentType, pipe, Long.MAX_VALUE
+            )
+            response.addHeader("Cache-Control", "no-cache, no-store")
+            ctx.recordRemoteAccess(
+                session, "screen_stream", true, "quality=$quality,maxWidth=$maxWidth,fps=$fps", startMs
+            )
+            return ctx.corsResponse(response)
+        } finally {
+            if (!streamHandedOff) {
+                if (indicatorStarted) {
+                    RemoteControlIndicator.onViewerEnded(viewerSource)
+                }
                 mjpegStreamLock.release()
-                RemoteControlIndicator.onViewerEnded(viewerSource)
             }
-        }, "MJPEG-Stream").apply { isDaemon = true }
-
-        // 卡死看门狗:客户端停读会让 PipedOutputStream.write 永久阻塞,写线程占住信号量许可
-        // 不释放 → 2 路占满后所有后续流恒 429。超过 STALL_TIMEOUT 无写进展则中断写线程
-        // (其阻塞在 Object.wait 上,interrupt 会抛 InterruptedIOException 解除)并关流。
-        val watchdog = Thread({
-            try {
-                while (writer.isAlive) {
-                    Thread.sleep(WATCHDOG_TICK_MS)
-                    if (System.currentTimeMillis() - lastProgressMs.get() > STALL_TIMEOUT_MS) {
-                        writer.interrupt()
-                        try { pipe.close() } catch (_: Exception) {}
-                        break
-                    }
-                }
-            } catch (_: InterruptedException) {
-                // 写线程已结束
-            }
-        }, "MJPEG-Watchdog").apply { isDaemon = true }
-
-        writer.start()
-        watchdog.start()
-
-        val response = NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, contentType, pipe, Long.MAX_VALUE)
-        response.addHeader("Cache-Control", "no-cache, no-store")
-        ctx.recordRemoteAccess(session, "screen_stream", true, "quality=$quality,maxWidth=$maxWidth,fps=$fps", startMs)
-        return ctx.corsResponse(response)
+        }
     }
 
     /**
@@ -224,9 +242,10 @@ class ScreenHandler(
                     """{"code":-1,"message":"无障碍服务未运行"}"""
                 ))
             }
-        val tree = if (full) svc.screenTreeFull else svc.screenTree
-        val json = ctx.gson.toJson(mapOf("code" to 0, "data" to (tree ?: "")))
-        ctx.recordRemoteAccess(session, "screen_tree", true, "full=$full,chars=${tree?.length ?: 0}", startMs)
+        val rawTree = if (full) svc.screenTreeFull else svc.screenTree
+        val tree = SecretRedactor.redact(rawTree) ?: ""
+        val json = ctx.gson.toJson(mapOf("code" to 0, "data" to tree))
+        ctx.recordRemoteAccess(session, "screen_tree", true, "full=$full,chars=${tree.length}", startMs)
         return ctx.corsResponse(NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, MIME_JSON, json))
     }
 
@@ -238,9 +257,10 @@ class ScreenHandler(
                     """{"code":-1,"message":"无障碍服务未运行"}"""
                 )
             )
-        val tree = service.screenTreeFull
+        val rawTree = service.screenTreeFull
+        val tree = SecretRedactor.redact(rawTree)
         val data = JsonObject().apply {
-            addProperty("success", tree != null)
+            addProperty("success", rawTree != null)
             addProperty("data", tree ?: "")
         }
         val result = JsonObject().apply {

@@ -48,6 +48,7 @@ class ToolRegistryTest {
         // 每次测试前重置单例状态（含其他测试类可能遗留的 browserEngine）
         ToolRegistry.guardrail.reset()
         ToolRegistry.safetyGate = null
+        ToolRegistry.highRiskConfirmer = null
         ToolRegistry.turnScorer = null
         ToolRegistry.eventBus = null
         KVUtils.setToolDisabled("finish", false)
@@ -385,6 +386,54 @@ class ToolRegistryTest {
         // Should not throw
         val result = ToolRegistry.executeTool("finish", emptyMap())
         assertFalse(result.isSuccess)
+    }
+
+    @Test
+    fun `executeTool handles SafetyGate HUMAN_GATE with fail-closed and confirmer`() {
+        ToolRegistry.registerAllTools(ToolRegistry.DeviceType.MOBILE)
+        ToolRegistry.safetyGate = object : SafetyGate() {
+            override fun checkToolCall(toolName: String, args: Map<String, Any>): Verdict {
+                return Verdict(action = JudgeAction.HUMAN_GATE, reason = "ambiguous destination")
+            }
+        }
+
+        // No confirmer & headless appContext -> fail-closed
+        val denied = ToolRegistry.executeTool("finish", mapOf("summary" to "done"))
+        assertFalse(denied.isSuccess)
+        assertTrue(denied.error!!.contains("需人工确认"))
+
+        // Explicit confirmer approval -> allowed
+        ToolRegistry.highRiskConfirmer = { _, _ -> true }
+        val allowed = ToolRegistry.executeTool("finish", mapOf("summary" to "done"))
+        assertTrue(allowed.isSuccess)
+    }
+
+    @Test
+    fun `executeTool enforces no-progress guardrail halt on repeated idempotent calls`() {
+        ToolRegistry.register(object : BaseTool() {
+            override fun getName(): String = "get_screen_info"
+            override fun getDescriptionEN(): String = "Stub screen info"
+            override fun getDescriptionCN(): String = "屏幕信息桩"
+            override fun getParameters(): List<ToolParameter> = emptyList()
+            override fun execute(params: Map<String, Any>): ToolResult = ToolResult.success("same")
+        })
+        val first = ToolRegistry.executeTool("get_screen_info", emptyMap())
+        assertTrue(first.isSuccess)
+        val second = ToolRegistry.executeTool("get_screen_info", emptyMap())
+        assertTrue(second.isSuccess)
+        assertTrue(second.data!!.contains("无进展"))
+
+        // 3rd and 4th calls warn; 5th call hits noProgressBlockAfter=5 and returns BLOCK
+        ToolRegistry.executeTool("get_screen_info", emptyMap())
+        ToolRegistry.executeTool("get_screen_info", emptyMap())
+        val fifth = ToolRegistry.executeTool("get_screen_info", emptyMap())
+        assertFalse(fifth.isSuccess)
+        assertTrue(fifth.error!!.contains("护栏拦截"))
+
+        // Subsequent call is blocked in precheck before execution
+        val sixth = ToolRegistry.executeTool("get_screen_info", emptyMap())
+        assertFalse(sixth.isSuccess)
+        assertTrue(sixth.error!!.contains("护栏拦截"))
     }
 
     // ── Stub 实现 ─────────────────────────────────────────

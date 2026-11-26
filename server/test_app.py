@@ -1284,6 +1284,29 @@ class TestRemotePairing:
         assert r.status_code == 200
         assert "Octopus 远程控制台" in r.text
 
+    def test_ws_accepts_bearer_header_auth_and_revokes(self, client):
+        token, uid = _email_register(client, "remote-hdr@example.com")
+        headers = {"Authorization": f"Bearer {token}"}
+        code = client.post("/remote/pair/start", json={}, headers=headers).json()["code"]
+        pair = client.post("/remote/pair/claim", json={"code": code, "deviceId": "dev_hdr_ws"},
+                           headers=headers).json()
+
+        device_ws_headers = {"Authorization": f"Bearer {pair['deviceToken']}"}
+        with client.websocket_connect("/remote/device/ws?device_id=dev_hdr_ws", headers=device_ws_headers) as device:
+            assert device.receive_json()["type"] == "hello"
+            with client.websocket_connect("/remote/console/ws?device_id=dev_hdr_ws", headers=headers) as console:
+                assert console.receive_json()["online"] is True
+                console.send_json({"type": "control", "action": "home", "id": "hdr-1"})
+                assert device.receive_json()["id"] == "hdr-1"
+
+                assert client.post("/remote/devices/dev_hdr_ws/revoke", headers=headers).status_code == 200
+                assert device.receive_json()["type"] == "revoked"
+                console.send_json({"type": "control", "action": "back", "id": "hdr-2"})
+                with pytest.raises(WebSocketDisconnect):
+                    device.receive_json()
+                with pytest.raises(WebSocketDisconnect):
+                    console.receive_json()
+
 
 class TestVideoPollOwnership:
     def test_poll_other_users_video_is_404_without_upstream(self, client, monkeypatch):

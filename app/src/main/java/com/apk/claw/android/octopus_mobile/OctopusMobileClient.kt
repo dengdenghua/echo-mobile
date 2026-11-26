@@ -16,6 +16,13 @@ import com.apk.claw.android.utils.KVUtils
 
 private const val PEER_TOOL_TIMEOUT_MS = 30_000
 
+private val ALLOWED_WORKSPACE_COMMANDS = setOf(
+    "list", "devices", "submit", "get", "approve", "pause", "resume", "cancel", "remove",
+    "review_result", "advance",
+    "continuity_snapshot", "continuity_decide", "continuity_handoff",
+    "sync_bootstrap", "engines_catalog", "roles_catalog",
+)
+
 /**
  * Octopus Mobile 客户端 —— Octopus Mobile 与 octopus-agent Runtime 之间的 WebSocket 通道.
  *
@@ -531,10 +538,7 @@ open class OctopusMobileClient(
 
     /** Explicitly granted device-to-device calls use the same authenticated hub. */
     suspend fun taskWorkspace(command: String, args: Map<String, Any?> = emptyMap()): JsonObject {
-        require(command in setOf(
-            "list", "devices", "submit", "get", "approve", "pause", "resume", "cancel", "remove",
-            "review_result", "advance",
-        ))
+        require(command in ALLOWED_WORKSPACE_COMMANDS) { "Unsupported workspace command: $command" }
         return pairedRpc.request("task/workspace/$command", args, "workspace")
     }
 

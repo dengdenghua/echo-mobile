@@ -455,6 +455,44 @@ class OctopusMobileClientHandshakeTest {
         client.disconnect()
     }
 
+    @Test
+    fun `taskWorkspace dispatches continuity and sync commands`() = kotlinx.coroutines.runBlocking {
+        val online = CountDownLatch(1)
+        val seenMethods = java.util.concurrent.CopyOnWriteArrayList<String>()
+        enqueueRuntimeSocket { socket, text ->
+            val request = JSONObject(text)
+            val method = request.getString("method")
+            if (method == "device/hello") {
+                socket.send(JSONObject().put("id", request.getString("id"))
+                    .put("result", JSONObject().put("registered", true)).toString())
+            } else {
+                seenMethods.add(method)
+                socket.send(JSONObject().put("id", request.getString("id"))
+                    .put("result", JSONObject().put("ok", true)).toString())
+            }
+        }
+        val client = newClient()
+        client.onStateChanged = { if (it == ConnectionState.ONLINE) online.countDown() }
+        client.connect()
+        assertTrue(online.await(2, TimeUnit.SECONDS))
+
+        client.taskWorkspace("continuity_snapshot")
+        client.taskWorkspace("sync_bootstrap")
+        client.taskWorkspace("continuity_decide", mapOf("approval_id" to "apr-1", "approved" to true))
+        assertEquals(
+            listOf(
+                "task/workspace/continuity_snapshot",
+                "task/workspace/sync_bootstrap",
+                "task/workspace/continuity_decide",
+            ),
+            seenMethods.toList(),
+        )
+
+        val unknownErr = runCatching { client.taskWorkspace("unknown_command") }.exceptionOrNull()
+        assertTrue(unknownErr is IllegalArgumentException)
+        client.disconnect()
+    }
+
     private fun newClient(): OctopusMobileClient =
         OctopusMobileClient(server.url("/ws").toString().replace("http://", "ws://"), "test-device")
             .also { clients.add(it) }

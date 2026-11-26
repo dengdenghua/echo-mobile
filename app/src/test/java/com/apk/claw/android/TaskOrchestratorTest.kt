@@ -1,8 +1,15 @@
 package com.apk.claw.android
 
+import com.apk.claw.android.agent.AgentCallback
 import com.apk.claw.android.agent.AgentConfig
+import com.apk.claw.android.agent.AgentService
 import com.apk.claw.android.agent.TaskQueue
 import com.apk.claw.android.channel.Channel
+import com.apk.claw.android.octopus_mobile.nerves.reflex.ReflexRouter
+import com.apk.claw.android.tool.BaseTool
+import com.apk.claw.android.tool.ToolParameter
+import com.apk.claw.android.tool.ToolRegistry
+import com.apk.claw.android.tool.ToolResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -134,5 +141,63 @@ class TaskOrchestratorTest {
         assertNotNull(currentId)
         assertNotNull(queuedId)
         assertTrue("expected different ids but got $currentId", currentId != queuedId)
+    }
+
+    @Test
+    fun `startNewTask does not re-execute running task when enqueuing non-preempting task`() {
+        val executeCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val fakeService = @Suppress("EmptyFunctionBlock") object : AgentService {
+            override fun initialize(config: AgentConfig) {}
+            override fun updateConfig(config: AgentConfig) {}
+            override fun executeTask(userPrompt: String, callback: AgentCallback, untrusted: Boolean) {
+                executeCalls.incrementAndGet()
+            }
+            override fun resumeTask(callback: AgentCallback): Boolean = false
+            override fun cancel() {}
+            override fun shutdown() {}
+            override fun isRunning(): Boolean = executeCalls.get() > 0
+            override fun setWorkspace(workspace: String?) {}
+        }
+        val field = TaskOrchestrator::class.java.getDeclaredField("agentService")
+        field.isAccessible = true
+        field.set(orchestrator, fakeService)
+
+        orchestrator.startNewTask(Channel.DINGTALK, "first normal task", "m1")
+        assertEquals(1, executeCalls.get())
+
+        // Enqueuing a second task of same priority must queue without re-entering executeTask()
+        orchestrator.startNewTask(Channel.FEISHU, "second normal task", "m2")
+        assertEquals(1, executeCalls.get())
+        assertEquals(1, orchestrator.getTaskQueueInfo().queueSize)
+    }
+
+    @Test
+    fun `ReflexRouter external channel execution enforces untrusted source context`() {
+        var observedUntrusted = false
+        val probeToolName = "test_reflex_probe"
+        ToolRegistry.register(object : BaseTool() {
+            override fun getName(): String = probeToolName
+            override fun getDescriptionEN(): String = "Test reflex probe"
+            override fun getDescriptionCN(): String = "测试条件反射探针"
+            override fun getParameters(): List<ToolParameter> = emptyList()
+            override fun execute(params: Map<String, Any>): ToolResult {
+                observedUntrusted = ToolRegistry.isUntrustedSource()
+                return ToolResult.success("ok")
+            }
+        })
+        try {
+            orchestrator.getReflexRouter().addRule(
+                ReflexRouter.RegexMatcher(
+                    ruleId = "test_probe_rule",
+                    pattern = "^trigger-reflex-probe$",
+                    response = mapOf("tool" to probeToolName),
+                )
+            )
+            orchestrator.startNewTask(Channel.TELEGRAM, "trigger-reflex-probe", "m-reflex")
+            assertTrue("External ReflexRouter execution must run inside withUntrustedSource", observedUntrusted)
+            assertFalse("Untrusted context must unwind cleanly", ToolRegistry.isUntrustedSource())
+        } finally {
+            ToolRegistry.unregister(probeToolName)
+        }
     }
 }

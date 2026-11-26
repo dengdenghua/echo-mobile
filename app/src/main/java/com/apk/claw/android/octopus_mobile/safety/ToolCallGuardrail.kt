@@ -57,6 +57,11 @@ class ToolCallGuardrailController(
             "browser_install_extension",  // 装 CRX 有风险
             "browser_evaluate",           // 在任意已登录页面执行任意 JS（会话/Cookie 窃取）
             "run_code",                   // 在设备上执行 Agent 生成代码（纯计算沙箱，但仍属最危一档）
+            "run_python",                 // 在设备内嵌 Python 沙箱执行代码
+            "run_shell",                  // 在 PRoot Linux 容器执行 shell 命令
+            "shell_exec",                 // Shizuku/Shell 命令执行
+            "send_sms",                   // 发送不可逆外部短信
+            "file_ops",                   // 写/删文件系统操作
         )
 
         fun classifyTool(name: String): ToolKind {
@@ -120,6 +125,17 @@ class ToolCallGuardrailController(
                 code = "same_tool_halt",
                 message = "工具 '$toolName' 已失败 ${priorSameCount} 次，暂停执行",
                 toolName = toolName, count = priorSameCount, signature = sig,
+            )
+        }
+        val priorNoProgress = noProgress[sig]?.second ?: 0
+        if (config.hardStopEnabled && priorNoProgress >= config.noProgressBlockAfter) {
+            Log.w(TAG, "PRE-BLOCK: $toolName no progress after ${priorNoProgress}x same args")
+            onBlock?.invoke(toolName, "no_progress_block: ${priorNoProgress}x")
+            return GuardrailDecision(
+                action = GuardrailAction.BLOCK,
+                code = "no_progress_block",
+                message = "幂等工具 '$toolName' 用相同参数调用了 ${priorNoProgress} 次，无进展",
+                toolName = toolName, count = priorNoProgress, signature = sig,
             )
         }
         return GuardrailDecision(action = GuardrailAction.ALLOW, toolName = toolName)

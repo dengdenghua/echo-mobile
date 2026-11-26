@@ -1904,22 +1904,35 @@ async def _remote_close_user(user_id: str) -> None:
         await remote_hub.close_device(r["device_id"], reason="account disabled")
 
 
-@app.websocket("/remote/device/ws")
-async def remote_device_ws(ws: WebSocket, device_id: str = "", device_token: str = "") -> None:
-    await ws.accept()
-    row = _load_remote_device(device_id)
-    if (
-        row is None
-        or row["revoked"]
-        or not hmac.compare_digest(row["token_hash"], _remote_secret_hash(device_token))
-        or not _remote_link_authorized(device_id, token_hash=row["token_hash"])  # 属主已封禁
-    ):
-        await ws.close(code=4003, reason="device auth failed")
-        return
-    token_hash = row["token_hash"]
+def _ws_bearer_token(ws: WebSocket, query_token: str = "") -> str:
+    """Prefer Authorization: Bearer header on WebSocket handshake; fallback to query param."""
+    auth_header = (ws.headers.get("authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        candidate = auth_header[7:].strip()
+        if candidate:
+            return candidate
+    return query_token
+
+
+def _touch_remote_device_last_seen(device_id: str) -> None:
     with closing(db()) as c:
         c.execute("UPDATE remote_devices SET last_seen = ? WHERE device_id = ?", (now_ms(), device_id))
         c.commit()
+
+
+@app.websocket("/remote/device/ws")
+async def remote_device_ws(ws: WebSocket, device_id: str = "", device_token: str = "") -> None:
+    await ws.accept()
+    resolved_token = _ws_bearer_token(ws, device_token)
+    row = await _run_sync(_load_remote_device, device_id)
+    if row is None or row["revoked"] or not hmac.compare_digest(row["token_hash"], _remote_secret_hash(resolved_token)):
+        await ws.close(code=4003, reason="device auth failed")
+        return
+    token_hash = row["token_hash"]
+    if not await _run_sync(lambda: _remote_link_authorized(device_id, token_hash=token_hash)):  # 属主已封禁
+        await ws.close(code=4003, reason="device auth failed")
+        return
+    await _run_sync(_touch_remote_device_last_seen, device_id)
     await remote_hub.attach_device(device_id, ws)
     await ws.send_json({"type": "hello", "deviceId": device_id})
     try:
@@ -1927,12 +1940,12 @@ async def remote_device_ws(ws: WebSocket, device_id: str = "", device_token: str
             msg = await ws.receive_json()
             if isinstance(msg, dict):
                 # 转发边界复核:撤销/封号/令牌轮换后,已建立的连接也不得再转发任何消息。
-                if not _remote_link_authorized(device_id, token_hash=token_hash):
+                if not await _run_sync(lambda: _remote_link_authorized(device_id, token_hash=token_hash)):
                     try:
                         await ws.close(code=4003, reason="device no longer authorized")
                     except Exception:
                         pass
-                    if not _remote_link_authorized(device_id):  # 设备级失效:连同控制台一起断开
+                    if not await _run_sync(_remote_link_authorized, device_id):  # 设备级失效:连同控制台一起断开
                         await remote_hub.close_device(device_id, reason="revoked")
                     break
                 msg.setdefault("deviceId", device_id)
@@ -1947,9 +1960,7 @@ async def remote_device_ws(ws: WebSocket, device_id: str = "", device_token: str
         pass
     finally:
         await remote_hub.detach_device(device_id, ws)
-        with closing(db()) as c:
-            c.execute("UPDATE remote_devices SET last_seen = ? WHERE device_id = ?", (now_ms(), device_id))
-            c.commit()
+        await _run_sync(_touch_remote_device_last_seen, device_id)
 
 
 @app.websocket("/remote/console/ws")
@@ -1962,8 +1973,9 @@ async def remote_console_ws(ws: WebSocket, device_id: str = "", token: str = "")
         await ws.close(code=4003, reason="origin not allowed")
         return
     await ws.accept()
-    u = user_from_bearer_token(token)
-    row = _load_remote_device(device_id)
+    resolved_token = _ws_bearer_token(ws, token)
+    u = user_from_bearer_token(resolved_token)
+    row = await _run_sync(_load_remote_device, device_id)
     if u is None or row is None or row["user_id"] != u["user_id"] or row["revoked"]:
         await ws.close(code=4003, reason="console auth failed")
         return
@@ -1980,12 +1992,15 @@ async def remote_console_ws(ws: WebSocket, device_id: str = "", token: str = "")
             if not isinstance(msg, dict):
                 continue
             # 转发边界复核:令牌过期、账号封禁、设备撤销/易主后,已建立的控制台不得再下发指令。
-            if _claims_user_id(token) != u["user_id"] or not _remote_link_authorized(device_id, user_id=u["user_id"]):
+            still_authorized = await _run_sync(
+                lambda: _remote_link_authorized(device_id, user_id=u["user_id"])
+            )
+            if _claims_user_id(resolved_token) != u["user_id"] or not still_authorized:
                 try:
                     await ws.close(code=4003, reason="console no longer authorized")
                 except Exception:
                     pass
-                if not _remote_link_authorized(device_id):  # 设备级失效:连同设备一起断开
+                if not await _run_sync(_remote_link_authorized, device_id):  # 设备级失效:连同设备一起断开
                     await remote_hub.close_device(device_id, reason="revoked")
                 break
             msg.setdefault("from", "console")

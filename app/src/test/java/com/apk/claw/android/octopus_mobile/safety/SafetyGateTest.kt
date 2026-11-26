@@ -97,4 +97,12 @@ class SafetyGateTest {
         val v = judge.judge("anything", "tool_call")
         assertEquals(JudgeAction.ALLOW, v.action)
     }
+
+    @Test
+    fun `LlmConstitutionJudge fails safe to HUMAN_GATE when llmCall throws`() {
+        val judge = LlmConstitutionJudge { throw IllegalStateException("upstream timeout") }
+        val verdict = judge.judge("outbound message", "tool_call")
+        assertEquals(JudgeAction.HUMAN_GATE, verdict.action)
+        assertEquals("judge_unavailable", verdict.reason)
+    }
 }

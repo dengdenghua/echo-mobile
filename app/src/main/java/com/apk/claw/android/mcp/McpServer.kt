@@ -50,6 +50,8 @@ class McpServer(
         private const val MS_PER_SECOND = 1000L
         private const val MIME_JSON = "application/json"
         private const val MIME_SSE = "text/event-stream"
+        const val MAX_SESSIONS = 64
+        const val SESSION_TTL_MS = 30L * 60L * 1000L
     }
 
     private val gson = Gson()
@@ -67,8 +69,8 @@ class McpServer(
     /** 校验器经 [authorizationValidator] 间接取值，setAuthorizationValidator 后立即生效。 */
     private val accessGate = LocalControlAccessGate(limiter) { authorizationValidator(it) }
 
-    /** 会话表:sessionId → McpSession。session 在首次请求时惰性创建。 */
-    private val sessions = ConcurrentHashMap<String, McpSession>()
+    /** 会话表:按 TTL + 最大容量淘汰，防内存泄漏。 */
+    private val sessionStore = McpSessionStore(MAX_SESSIONS, SESSION_TTL_MS)
 
     // ── 公开 API ────────────────────────────────────────────
 
@@ -90,19 +92,21 @@ class McpServer(
     // ── NanoHTTPD 入口 ──────────────────────────────────────
 
     override fun serve(session: IHTTPSession): Response {
+        val origin = session.headers["origin"]?.trim()?.takeIf { it.isNotEmpty() }
         // CORS 预检
         if (session.method == Method.OPTIONS) {
-            return corsResponse(newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, ""))
+            return corsResponse(newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, ""), origin)
         }
 
         // Bearer 鉴权失败时不得进入 initialize / tools/list / tools/call。
         // 与 9527 共用失败锁定：同一来源 IP 错误 token 过多 → 429（锁定期内正确 token 也拒绝）。
+        val nowMs = clock()
         val decision = accessGate.decide(
             uri = session.uri,
             isGet = false, // /mcp 无公开路径
             authorizationHeader = session.headers["authorization"],
             clientKey = session.remoteIpAddress?.takeIf { it.isNotBlank() } ?: "unknown",
-            nowMs = clock(),
+            nowMs = nowMs,
         )
         if (decision == LocalControlAccessGate.Decision.LOCKED_OUT) {
             val locked = newFixedLengthResponse(
@@ -114,7 +118,7 @@ class McpServer(
             // The rejected POST body remains unread. Do not let its bytes
             // become the next request on a persistent HTTP connection.
             locked.closeConnection(true)
-            return corsResponse(locked)
+            return corsResponse(locked, origin)
         }
         if (decision != LocalControlAccessGate.Decision.ALLOW_AUTHENTICATED) {
             val denied = newFixedLengthResponse(
@@ -124,7 +128,7 @@ class McpServer(
             )
             denied.addHeader("WWW-Authenticate", "Bearer realm=\"octopus-mcp\"")
             denied.closeConnection(true)
-            return corsResponse(denied)
+            return corsResponse(denied, origin)
         }
 
         val uri = session.uri
@@ -134,6 +138,7 @@ class McpServer(
                     Response.Status.NOT_FOUND, MIME_JSON,
                     """{"jsonrpc":"2.0","error":{"code":-32600,"message":"Not found: $uri"}}""",
                 ),
+                origin,
             )
         }
 
@@ -144,6 +149,7 @@ class McpServer(
                     Response.Status.METHOD_NOT_ALLOWED, MIME_JSON,
                     """{"jsonrpc":"2.0","error":{"code":-32600,"message":"Use POST for JSON-RPC requests"}}""",
                 ),
+                origin,
             )
         }
 
@@ -153,8 +159,11 @@ class McpServer(
                     Response.Status.METHOD_NOT_ALLOWED, MIME_JSON,
                     """{"jsonrpc":"2.0","error":{"code":-32600,"message":"Method not allowed: ${session.method}"}}""",
                 ),
+                origin,
             )
         }
+
+        val sessionId = McpCorsPolicy.resolveSessionId(session)
 
         // 读取 body
         val body = try {
@@ -163,7 +172,8 @@ class McpServer(
             return jsonTextResponse(
                 Response.Status.BAD_REQUEST,
                 parseErrorJson("Parse error: ${e.message}"),
-                session,
+                origin,
+                sessionId,
             )
         }
 
@@ -171,16 +181,12 @@ class McpServer(
             return jsonTextResponse(
                 Response.Status.BAD_REQUEST,
                 parseErrorJson("Parse error: empty body"),
-                session,
+                origin,
+                sessionId,
             )
         }
 
-        // 解析 sessionId(查询参数)
-        val sessionId = session.parameters["sessionId"]?.firstOrNull()
-            ?: session.parameters["session_id"]?.firstOrNull()
-            ?: java.util.UUID.randomUUID().toString()
-
-        val mcpSession = sessions.computeIfAbsent(sessionId) { McpSession() }
+        val mcpSession = sessionStore.getOrCreate(sessionId, nowMs)
 
         // 构造 dispatcher(每次请求重新构造,因为 provider / gate 可能被外部更新)
         val dispatcher = JsonRpcDispatcher(
@@ -206,7 +212,8 @@ class McpServer(
                         })
                     },
                 ),
-                session,
+                origin,
+                sessionId,
             )
         }
 
@@ -214,6 +221,7 @@ class McpServer(
         if (responseText == null) {
             return corsResponse(
                 newFixedLengthResponse(Response.Status.ACCEPTED, MIME_JSON, ""),
+                origin,
             )
         }
 
@@ -227,10 +235,12 @@ class McpServer(
         }
 
         val mime = if (accept.contains(MIME_SSE)) MIME_SSE else MIME_JSON
-        return jsonTextResponse(Response.Status.OK, payload, session, mime)
+        return jsonTextResponse(Response.Status.OK, payload, origin, sessionId, mime)
     }
 
     // ── 辅助 ────────────────────────────────────────────────
+
+    internal fun activeSessionCount(): Int = sessionStore.size()
 
     /** 读取 POST 请求体。NanoHTTPD 要求先 parseBody,files 里的 postData 才是 JSON。 */
     private fun readBody(session: IHTTPSession): String {
@@ -245,22 +255,21 @@ class McpServer(
     private fun jsonTextResponse(
         status: Response.Status,
         body: String,
-        session: IHTTPSession,
+        origin: String?,
+        sessionId: String,
         mime: String = MIME_JSON,
     ): Response {
         val r = newFixedLengthResponse(status, mime, body)
-        // 标记 sessionId(便于客户端在首次请求时拿到服务端生成的 id)
-        r.addHeader("Mcp-Session-Id", sessionIdOf(session))
-        return corsResponse(r)
+        r.addHeader("Mcp-Session-Id", sessionId)
+        return corsResponse(r, origin)
     }
 
-    private fun sessionIdOf(session: IHTTPSession): String =
-        session.parameters["sessionId"]?.firstOrNull()
-            ?: session.parameters["session_id"]?.firstOrNull()
-            ?: "auto"
-
-    private fun corsResponse(response: Response): Response {
-        response.addHeader("Access-Control-Allow-Origin", "*")
+    private fun corsResponse(response: Response, origin: String?): Response {
+        val allowed = McpCorsPolicy.allowedOrigin(origin)
+        if (allowed != null) {
+            response.addHeader("Access-Control-Allow-Origin", allowed)
+            response.addHeader("Vary", "Origin")
+        }
         response.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         response.addHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, Mcp-Session-Id")
         response.addHeader("Access-Control-Expose-Headers", "Mcp-Session-Id")
@@ -279,5 +288,96 @@ class McpServer(
             })
         }
         return gson.toJson(envelope)
+    }
+}
+
+private class McpSessionStore(
+    private val maxSessions: Int,
+    private val ttlMs: Long,
+) {
+    private data class Entry(
+        val session: McpSession,
+        @Volatile var lastAccessMs: Long,
+    )
+
+    private val entries = ConcurrentHashMap<String, Entry>()
+
+    fun size(): Int = entries.size
+
+    fun getOrCreate(sessionId: String, nowMs: Long): McpSession {
+        evictExpired(nowMs)
+        val existing = entries[sessionId]
+        if (existing != null) {
+            existing.lastAccessMs = nowMs
+            return existing.session
+        }
+        return synchronized(entries) {
+            evictExpired(nowMs)
+            entries[sessionId]?.also { it.lastAccessMs = nowMs }?.session ?: run {
+                while (entries.size >= maxSessions) {
+                    val oldestKey = entries.entries.minByOrNull { it.value.lastAccessMs }?.key ?: break
+                    entries.remove(oldestKey)
+                }
+                val created = Entry(McpSession(), nowMs)
+                entries[sessionId] = created
+                created.session
+            }
+        }
+    }
+
+    private fun evictExpired(nowMs: Long) {
+        val iterator = entries.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (nowMs - entry.value.lastAccessMs > ttlMs) {
+                iterator.remove()
+            }
+        }
+    }
+}
+
+private object McpCorsPolicy {
+    private const val IPV4_OCTETS = 4
+    private const val RFC1918_10 = 10
+    private const val RFC1918_172 = 172
+    private const val RFC1918_172_MIN = 16
+    private const val RFC1918_172_MAX = 31
+    private const val RFC1918_192 = 192
+    private const val RFC1918_168 = 168
+
+    fun resolveSessionId(session: NanoHTTPD.IHTTPSession): String =
+        session.headers["mcp-session-id"]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: session.parameters["sessionId"]?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: session.parameters["session_id"]?.firstOrNull()?.takeIf { it.isNotBlank() }
+            ?: java.util.UUID.randomUUID().toString()
+
+    fun allowedOrigin(origin: String?): String? {
+        val raw = origin?.takeIf { it.isNotBlank() }
+        val cleanHost = raw?.let(::parseHost)
+        val isAllowed = cleanHost != null &&
+            (cleanHost in setOf("localhost", "::1", "127.0.0.1") || isPrivateIpv4(cleanHost))
+        return if (isAllowed) raw else null
+    }
+
+    private fun parseHost(origin: String): String? =
+        try {
+            java.net.URI(origin).host?.lowercase()?.trim('[', ']')
+        } catch (_: java.net.URISyntaxException) {
+            null
+        }
+
+    private fun isPrivateIpv4(host: String): Boolean {
+        val parts = host.split(".")
+        var allowed = false
+        if (parts.size == IPV4_OCTETS) {
+            val a = parts[0].toIntOrNull()
+            val b = parts[1].toIntOrNull()
+            allowed = a != null && b != null && (
+                a == RFC1918_10 ||
+                    (a == RFC1918_192 && b == RFC1918_168) ||
+                    (a == RFC1918_172 && b in RFC1918_172_MIN..RFC1918_172_MAX)
+                )
+        }
+        return allowed
     }
 }

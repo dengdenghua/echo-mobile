@@ -322,6 +322,11 @@ class ClawAccessibilityService : AccessibilityService() {
             }
         }
 
+    internal fun formatNodeTree(root: AccessibilityNodeInfo, full: Boolean = false): String =
+        buildString {
+            if (full) buildNodeTreeFull(root, this, 0) else buildNodeTree(root, this, 0)
+        }
+
     private fun buildNodeTree(node: AccessibilityNodeInfo, sb: StringBuilder, depth: Int) {
         // 跳过不在屏幕可见区域内的节点（滚动容器中超出屏幕的元素）
         if (!node.isVisibleToUser) {
@@ -355,14 +360,7 @@ class ClawAccessibilityService : AccessibilityService() {
             }
 
             if (hasText) {
-                val text = node.text
-                if (text != null) {
-                    if (text.length > 100) {
-                        sb.append(" text=\"").append(text.subSequence(0, 100)).append("...\"")
-                    } else {
-                        sb.append(" text=\"").append(text).append("\"")
-                    }
-                }
+                appendNodeText(sb, node, maxLen = 100)
             }
             if (hasDesc) {
                 sb.append(" desc=\"").append(node.contentDescription).append("\"")
@@ -407,14 +405,7 @@ class ClawAccessibilityService : AccessibilityService() {
 
         // text
         if (!node.text.isNullOrEmpty()) {
-            val text = node.text
-            if (text != null) {
-                if (text.length > 200) {
-                    sb.append(" text=\"").append(text.subSequence(0, 200)).append("...\"")
-                } else {
-                    sb.append(" text=\"").append(text).append("\"")
-                }
-            }
+            appendNodeText(sb, node, maxLen = 200)
         }
 
         // contentDescription
@@ -466,6 +457,19 @@ class ClawAccessibilityService : AccessibilityService() {
                 buildNodeTreeFull(child, sb, depth + 1)
                 child.recycle()
             }
+        }
+    }
+
+    private fun appendNodeText(sb: StringBuilder, node: AccessibilityNodeInfo, maxLen: Int) {
+        if (node.isPassword) {
+            sb.append(" text=\"[REDACTED_PASSWORD]\"")
+            return
+        }
+        val text = node.text ?: return
+        if (text.length > maxLen) {
+            sb.append(" text=\"").append(text.subSequence(0, maxLen)).append("...\"")
+        } else {
+            sb.append(" text=\"").append(text).append("\"")
         }
     }
 

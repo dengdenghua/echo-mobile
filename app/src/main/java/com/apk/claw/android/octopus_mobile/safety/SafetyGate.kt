@@ -183,8 +183,8 @@ Message content:
             val reply = llmCall(prompt) ?: ""
             parseVerdict(reply)
         } catch (e: Exception) {
-            Log.e(TAG, "Judge LLM call failed, failing open", e)
-            ConstitutionJudge.JudgeVerdict(action = JudgeAction.ALLOW, reason = "judge_unavailable")
+            Log.e(TAG, "Judge LLM call failed, escalating to human gate", e)
+            ConstitutionJudge.JudgeVerdict(action = JudgeAction.HUMAN_GATE, reason = "judge_unavailable")
         }
     }
 

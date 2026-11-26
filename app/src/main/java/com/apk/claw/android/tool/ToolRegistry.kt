@@ -558,10 +558,8 @@ object ToolRegistry {
         // 防止 Secret/PII 明文外泄。
         if (policy.safetyGateEnabled) {
             safetyGate?.let { gate ->
-                val verdict = gate.checkToolCall(name, params)
-                if (verdict.isBlocked) {
-                    eventBus?.publish(EventBus.ToolBlockedEvent(name, verdict.reason, "safety"))
-                    return audited(ToolResult.error("安全拦截: ${verdict.reason}", ToolErr.BLOCKED), blockedBy = "safety")
+                checkSafetyGate(gate, name, params)?.let { blocked ->
+                    return audited(blocked, blockedBy = "safety")
                 }
             }
         } else if (policy.privacyScannerEnabled) {
@@ -626,8 +624,23 @@ object ToolRegistry {
                 result
             }
         } else {
-            guardrail.observe(name, params, result.data, failed = false)
-            result
+            val okCheck = guardrail.observe(name, params, result.data, failed = false)
+            if (okCheck.shouldHalt) {
+                eventBus?.publish(EventBus.ToolBlockedEvent(name, okCheck.message, "guardrail"))
+                activeBreaker?.record(success = false)
+                turnScorer?.record(name, success = false, reason = okCheck.message)
+                return audited(
+                    ToolResult.error("护栏拦截: ${okCheck.message}", ToolErr.BLOCKED),
+                    blockedBy = "guardrail",
+                )
+            }
+            if (okCheck.action == GuardrailAction.WARN) {
+                val baseData = result.data ?: ""
+                val merged = if (baseData.isEmpty()) "[⚠️ ${okCheck.message}]" else "$baseData\n[⚠️ ${okCheck.message}]"
+                result.withData(merged)
+            } else {
+                result
+            }
         }
 
         // ── 断路器记录结果 ──
@@ -637,6 +650,27 @@ object ToolRegistry {
         turnScorer?.record(name, success = finalResult.isSuccess, reason = finalResult.data ?: finalResult.error ?: "")
 
         return audited(finalResult)
+    }
+
+    private fun checkSafetyGate(
+        gate: SafetyGate,
+        name: String,
+        params: Map<String, Any>,
+    ): ToolResult? {
+        val verdict = gate.checkToolCall(name, params)
+        var blocked: ToolResult? = null
+        if (verdict.isBlocked) {
+            eventBus?.publish(EventBus.ToolBlockedEvent(name, verdict.reason, "safety"))
+            blocked = ToolResult.error("安全拦截: ${verdict.reason}", ToolErr.BLOCKED)
+        } else if (verdict.needsHuman) {
+            val approved = highRiskConfirmer?.invoke(name, params)
+                ?: ApprovalFlow.requestApproval(appContext, name, params, "安全门人工确认: ${verdict.reason}")
+            if (!approved) {
+                eventBus?.publish(EventBus.ToolBlockedEvent(name, verdict.reason, "safety"))
+                blocked = ToolResult.error("安全拦截(需人工确认): ${verdict.reason}", ToolErr.BLOCKED)
+            }
+        }
+        return blocked
     }
 
     private val batchExecutor by lazy {
