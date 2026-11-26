@@ -1974,4 +1974,11 @@
     <string name="skill_builtin_style_desc">Reference tokens for Vercel, Apple, Linear, Stripe, Notion, Claude, Supabase, Airbnb, and more</string>
     <string name="skill_builtin_scrape_name">Web Scraping</string>
     <string name="skill_builtin_scrape_desc">Fetch-first, browser-fallback strategy for extracting structured lists and page data</string>
+    <string name="miniapp_cap_device">Device capability: %1$s</string>
+    <string name="miniapp_cap_pay">Credits payment</string>
+    <string name="miniapp_declared_tools">Allowed tools</string>
+    <string name="miniapp_declared_hosts">Allowed domains</string>
+    <string name="miniapp_sharing">Sharing…</string>
+    <string name="miniapp_share_square">Share to Square</string>
+    <string name="miniapp_open">Open</string>
 </resources>

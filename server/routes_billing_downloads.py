@@ -104,7 +104,7 @@ def _stripe_checkout_url(order_no: str, goods: dict[str, Any], currency: str, am
                 headers={"Authorization": f"Bearer {secret}"},
             )
     except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"stripe unreachable: {e}") from e
+        raise HTTPException(status_code=502, detail="stripe unreachable") from e
     if resp.status_code >= 400:
         raise HTTPException(status_code=502, detail=f"stripe error: {resp.text[:300]}")
     url = resp.json().get("url")
@@ -252,15 +252,16 @@ async def payment_webhook(provider: str, request: Request) -> JSONResponse:
 
 def _stripe_verify_sig(payload: bytes, sig_header: str, secret: str) -> bool:
     try:
-        parts = dict(p.split("=", 1) for p in sig_header.split(",") if "=" in p)
-        ts, v1 = parts.get("t", ""), parts.get("v1", "")
-        if not ts or not v1:
+        pairs = [p.split("=", 1) for p in sig_header.split(",") if "=" in p]
+        ts = next((v for k, v in pairs if k.strip() == "t"), "").strip()
+        v1_sigs = [v.strip() for k, v in pairs if k.strip() == "v1" and v.strip()]
+        if not ts or not v1_sigs:
             return False
         if abs(int(time.time()) - int(ts)) > 300:
             return False
         signed = ts.encode() + b"." + payload
         expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(expected, v1)
+        return any(hmac.compare_digest(expected, sig) for sig in v1_sigs)
     except Exception:
         return False
 

@@ -1961,4 +1961,11 @@
     <string name="skill_builtin_style_desc">想要 vercel / apple / linear / stripe / notion / claude / supabase / airbnb 等大厂同款风格质感时</string>
     <string name="skill_builtin_scrape_name">网页抓取</string>
     <string name="skill_builtin_scrape_desc">抓取/爬取网页数据、采集列表或详情、批量抠内容（scrape / crawl）时</string>
+    <string name="miniapp_cap_device">设备能力: %1$s</string>
+    <string name="miniapp_cap_pay">积分支付</string>
+    <string name="miniapp_declared_tools">可用工具</string>
+    <string name="miniapp_declared_hosts">可访问域名</string>
+    <string name="miniapp_sharing">分享中…</string>
+    <string name="miniapp_share_square">分享到广场</string>
+    <string name="miniapp_open">打开</string>
 </resources>

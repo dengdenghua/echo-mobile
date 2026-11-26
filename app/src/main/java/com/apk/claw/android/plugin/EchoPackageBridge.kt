@@ -25,6 +25,7 @@ object EchoPackageBridge {
     private val SEMVER_REGEX = Regex("^\\d+\\.\\d+\\.\\d+$")
     private const val MAX_ENTRY_LENGTH = 256
     private const val MAX_DISPLAY_NAME_LENGTH = 120
+    private const val MAX_DESCRIPTION_LENGTH = 1000
     private val gson = Gson()
 
     fun isSafeRelativeEntry(entry: String?): Boolean {
@@ -79,13 +80,14 @@ object EchoPackageBridge {
             }
         }
 
+        val entry = manifest.page.trim().ifEmpty { "index.html" }
         val payload = linkedMapOf<String, Any>(
             "schema" to SCHEMA_APP_V1,
             "id" to id,
             "name" to name,
             "description" to manifest.description,
             "version" to version,
-            "entry" to "index.html",
+            "entry" to entry,
             "permissions" to mappedPermissions,
         )
         return gson.toJson(payload)
@@ -133,6 +135,7 @@ object EchoPackageBridge {
         val validMeta = validKind &&
             SLUG_REGEX.matches(id) &&
             name.length in 1..MAX_DISPLAY_NAME_LENGTH &&
+            description.length <= MAX_DESCRIPTION_LENGTH &&
             SEMVER_REGEX.matches(version) &&
             isSafeRelativeEntry(entry)
         if (!validMeta) return null

@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -570,11 +571,39 @@ fun PostDetailScreen(
                         Text(stringResource(R.string.common_close), color = OctopusColors.Primary)
                     }
                 }
+                var previewWebView by remember(html) { mutableStateOf<android.webkit.WebView?>(null) }
+                DisposableEffect(html) {
+                    onDispose {
+                        previewWebView?.let { wv ->
+                            wv.stopLoading()
+                            wv.loadUrl("about:blank")
+                            wv.destroy()
+                        }
+                        previewWebView = null
+                    }
+                }
                 AndroidView(
                     factory = { ctx ->
                         android.webkit.WebView(ctx).apply {
                             settings.javaScriptEnabled = true
-                            loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            @Suppress("DEPRECATION")
+                            settings.allowFileAccessFromFileURLs = false
+                            @Suppress("DEPRECATION")
+                            settings.allowUniversalAccessFromFileURLs = false
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                            webViewClient = object : android.webkit.WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: android.webkit.WebView?,
+                                    request: android.webkit.WebResourceRequest?,
+                                ): Boolean {
+                                    val scheme = request?.url?.scheme?.lowercase()
+                                    return scheme != "http" && scheme != "https"
+                                }
+                            }
+                            loadDataWithBaseURL("https://preview.invalid/", html, "text/html", "UTF-8", null)
+                            previewWebView = this
                         }
                     },
                     modifier = Modifier.fillMaxSize(),

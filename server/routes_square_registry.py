@@ -236,10 +236,8 @@ def _validate_image_header(raw: bytes) -> bool:
 def _safe_reencode_image(raw: bytes, path: str, source_mime: str) -> tuple[int, int]:
     try:
         from PIL import Image, ImageOps
-    except ImportError:
-        with open(path, "wb") as f:
-            f.write(raw)
-        return 0, 0
+    except ImportError as exc:
+        raise HTTPException(503, "image processing unavailable") from exc
     import io
 
     img = Image.open(io.BytesIO(raw))
@@ -259,6 +257,17 @@ def _safe_reencode_image(raw: bytes, path: str, source_mime: str) -> tuple[int, 
     return img.size
 
 
+async def _read_upload_bounded(file: UploadFile, limit: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while chunk := await file.read(65_536):
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(413, f"图片过大(上限 {limit // 1048576}MB)")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/square/upload-image")
 async def square_upload_image(
     file: UploadFile = File(...),
@@ -266,9 +275,7 @@ async def square_upload_image(
 ) -> dict[str, Any]:
     m = _core()
     m.rate_limit(f"sq_img:{u['user_id']}", 20, 60)
-    raw = await file.read()
-    if len(raw) > m.MAX_IMAGE_BYTES:
-        raise HTTPException(413, f"图片过大(上限 {m.MAX_IMAGE_BYTES // 1048576}MB)")
+    raw = await _read_upload_bounded(file, m.MAX_IMAGE_BYTES)
     if file.content_type not in m.ALLOWED_IMAGE_MIME:
         raise HTTPException(415, "不支持的图片类型(仅 jpeg/png/webp/gif)")
     if not _validate_image_header(raw):
@@ -1367,8 +1374,11 @@ def registry_download(asset_type: str, slug: str, request: Request) -> dict[str,
 @router.post("/dev/plugins/upload")
 def dev_plugin_upload(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
+    m.rate_limit(f"dev_plugin:{u['user_id']}", 20, 3600)
     manifest: dict = body.get("manifest") or {}
     body_b64: str = str(body.get("body_b64") or "")
+    if len(body_b64) > (MAX_PLUGIN_BODY_BYTES * 4) // 3 + 16:
+        raise HTTPException(413, f"插件包过大(上限 {MAX_PLUGIN_BODY_BYTES // 1048576}MB)")
     platforms = body.get("platforms") or ["mobile"]
 
     slug = str(manifest.get("id") or manifest.get("slug") or "").strip().lower()

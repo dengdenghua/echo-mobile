@@ -48,15 +48,18 @@ class PluginManager(private val context: Context) {
      * 应在 Application 启动时调用一次。
      */
     fun discoverPlugins(): List<PluginInfo> {
-        discoveredPlugins.clear()
         cachedAssetsManifests = null
         cachedFilesManifests = null
 
-        // 1. 扫描 assets/plugins/
+        // 1. 先刷新并增量覆盖，避免并发读取时 discoveredPlugins 瞬时空列表
+        val prevKeys = discoveredPlugins.keys.toSet()
         discoverAssetsPlugins()
-
-        // 2. 扫描 filesDir/plugins/
         discoverFilesPlugins()
+        val activeIds = buildSet {
+            cachedAssetsManifests?.forEach { add(it.id) }
+            cachedFilesManifests?.forEach { add(it.second.id) }
+        }
+        if (activeIds.isNotEmpty()) prevKeys.filterNot { it in activeIds }.forEach { discoveredPlugins.remove(it) }
 
         Log.i(TAG, "Discovered ${discoveredPlugins.size} plugin(s)")
         return discoveredPlugins.values.toList()

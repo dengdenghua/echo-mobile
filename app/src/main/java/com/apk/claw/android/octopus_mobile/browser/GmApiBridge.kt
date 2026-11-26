@@ -417,22 +417,15 @@ class GmApiBridge(private val context: Context) {
     }
 
     private fun isPrivateOrLocalhost(host: String): Boolean {
-        if (host == "localhost" || host == "::1" || host == "[::1]") return true
-        val parts = host.split(".")
-        if (parts.size == 4) {
-            val a = parts[0].toIntOrNull() ?: return false
-            val b = parts[1].toIntOrNull() ?: return false
-            return when {
-                a == 0 -> true                  // 0.0.0.0/8
-                a == 10 -> true                 // 10.0.0.0/8
-                a == 127 -> true                // 127.0.0.0/8
-                a == 192 && b == 168 -> true     // 192.168.0.0/16
-                a == 172 && b in 16..31 -> true  // 172.16.0.0/12
-                a == 169 && b == 254 -> true     // 169.254.0.0/16 link-local
-                else -> false
-            }
+        val normalized = host.removePrefix("[").removeSuffix("]")
+        if (normalized == "localhost" || normalized == "::1") return true
+        val addrs = try {
+            java.net.InetAddress.getAllByName(normalized)
+        } catch (_: Exception) {
+            return true
         }
-        return false
+        if (addrs.isEmpty()) return true
+        return addrs.any { addr -> isReservedInetAddress(addr) }
     }
 
     @JavascriptInterface
@@ -458,29 +451,44 @@ class GmApiBridge(private val context: Context) {
                 val timeoutMs = cfg.optInt("timeout", 30000).coerceIn(1000, 60000)
                 val responseType = cfg.optString("responseType", "")
 
-                val reqBuilder = Request.Builder().url(url)
-                if (headers != null) {
-                    val iter = headers.keys()
-                    while (iter.hasNext()) {
-                        val k = iter.next()
-                        reqBuilder.addHeader(k, headers.optString(k))
+                val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                    "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                fun buildReq(targetUrl: String, reqMethod: String, reqData: String?): Request {
+                    val b = Request.Builder().url(targetUrl)
+                    if (headers != null) {
+                        val iter = headers.keys()
+                        while (iter.hasNext()) {
+                            val k = iter.next()
+                            b.addHeader(k, headers.optString(k))
+                        }
                     }
-                }
-                reqBuilder.addHeader("User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
-
-                if (method != "GET" || !data.isNullOrBlank()) {
-                    val body = (data ?: "").toRequestBody("text/plain;charset=utf-8".toMediaType())
-                    reqBuilder.method(method, body)
+                    b.addHeader("User-Agent", ua)
+                    if (reqMethod != "GET" || !reqData.isNullOrBlank()) {
+                        b.method(reqMethod, (reqData ?: "").toRequestBody("text/plain;charset=utf-8".toMediaType()))
+                    }
+                    return b.build()
                 }
 
                 val http = OctoHttp.shared.newBuilder()
                     .connectTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
                     .readTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
-                    .followRedirects(true)
+                    .followRedirects(false)
+                    .followSslRedirects(false)
                     .build()
 
-                http.newCall(reqBuilder.build()).execute().use { resp ->
+                val finalResp = executeWithValidatedRedirects(
+                    http = http,
+                    spec = GmRedirectSpec(url, method, data),
+                    isUrlAllowed = ::isUrlAllowed,
+                    buildReq = ::buildReq,
+                    onBlocked = {
+                        val err = JSONObject()
+                            .put("error", "Redirect target not allowed by @connect policy")
+                            .put("readyState", 4)
+                        postCallback(callbackId, "error", err.toString())
+                    },
+                ) ?: return@execute
+                finalResp.use { resp ->
                     val bodyBytes = resp.body?.bytes() ?: ByteArray(0)
                     val bodyText = if (responseType == "arraybuffer") {
                         Base64.encodeToString(bodyBytes, Base64.NO_WRAP)

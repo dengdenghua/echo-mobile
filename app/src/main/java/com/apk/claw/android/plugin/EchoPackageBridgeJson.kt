@@ -45,6 +45,7 @@ internal fun extractBridgeCapabilities(
         allowHosts = allowHosts,
         allowTools = allowTools,
         allowDevice = allowDevice,
-        allowPay = caps?.optBoolean("allow_pay") ?: false,
+        // 未签名跨端清单禁止自动授予高风险支付权限
+        allowPay = false,
     )
 }

@@ -81,7 +81,7 @@ object AccountConfig {
 
     /** ECHO Universe Engine backend. Emulator default points to the host machine. */
     var echoUniverseBaseUrl: String
-        get() = KVUtils.getString(KEY_ECHO_UNIVERSE_BASE_URL, "http://10.0.2.2:8011")
+        get() = KVUtils.getString(KEY_ECHO_UNIVERSE_BASE_URL, "http://10.0.2.2:8010")
         set(v) {
             KVUtils.putString(KEY_ECHO_UNIVERSE_BASE_URL, v.trim())
         }

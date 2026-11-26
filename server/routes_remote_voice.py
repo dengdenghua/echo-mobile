@@ -193,6 +193,7 @@ def _load_site(slug: str) -> sqlite3.Row | None:
 @router.post("/remote/sites/bind")
 def remote_site_bind(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
+    m.rate_limit(f"site_bind:{u['user_id']}", 30, 60)
     slug = str(body.get("slug", "")).strip().lower()
     device_id = str(body.get("deviceId", "")).strip()
     if not _SITE_SLUG_RE.fullmatch(slug):
@@ -406,7 +407,7 @@ async def remote_console_ws(ws: WebSocket, device_id: str = "", token: str = "")
         return
     await ws.accept()
     resolved_token = _ws_bearer_token(ws, token)
-    u = m.user_from_bearer_token(resolved_token)
+    u = await m._run_sync(m.user_from_bearer_token, resolved_token)
     row = await m._run_sync(_load_remote_device, device_id)
     if u is None or row is None or row["user_id"] != u["user_id"] or row["revoked"]:
         await ws.close(code=4003, reason="console auth failed")

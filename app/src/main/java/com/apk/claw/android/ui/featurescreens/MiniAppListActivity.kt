@@ -172,7 +172,7 @@ private fun MiniAppCard(
                 MiniAppDeclaredCaps(m)
                 m.allowDevice.forEach { cap ->
                     MiniAppPermissionSwitch(
-                        label = "设备能力: $cap",
+                        label = stringResource(R.string.miniapp_cap_device, cap),
                         granted = grantState[cap] ?: false,
                         onToggle = { on ->
                             if (on) PermissionGate.grant(m.id, cap)
@@ -183,7 +183,7 @@ private fun MiniAppCard(
                 }
                 if (m.allowPay) {
                     MiniAppPermissionSwitch(
-                        label = "积分支付",
+                        label = stringResource(R.string.miniapp_cap_pay),
                         granted = grantState["pay"] ?: false,
                         onToggle = { on ->
                             if (on) PermissionGate.grant(m.id, "pay")
@@ -233,12 +233,12 @@ private fun MiniAppCardHeader(m: PluginManifest, expanded: Boolean, onToggleExpa
 @Composable
 private fun MiniAppDeclaredCaps(m: PluginManifest) {
     if (m.allowTools.isNotEmpty()) {
-        PermRow(label = "可用工具") {
+        PermRow(label = stringResource(R.string.miniapp_declared_tools)) {
             Text(m.allowTools.joinToString(", "), color = FMuted, fontSize = 12.sp)
         }
     }
     if (m.allowHosts.isNotEmpty()) {
-        PermRow(label = "可访问域名") {
+        PermRow(label = stringResource(R.string.miniapp_declared_hosts)) {
             Text(m.allowHosts.joinToString(", "), color = FMuted, fontSize = 12.sp)
         }
     }
@@ -263,14 +263,14 @@ private fun MiniAppPermissionSwitch(label: String, granted: Boolean, onToggle: (
 private fun MiniAppCardActions(publishing: Boolean, onShare: () -> Unit, onLaunch: () -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         Text(
-            if (publishing) "分享中…" else "分享到广场",
+            stringResource(if (publishing) R.string.miniapp_sharing else R.string.miniapp_share_square),
             color = if (publishing) FMuted else FSub, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .clickable(enabled = !publishing, onClick = onShare)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         )
         Text(
-            "打开",
+            stringResource(R.string.miniapp_open),
             color = FPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .clickable(onClick = onLaunch)

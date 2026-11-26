@@ -63,17 +63,23 @@ open class ClawApplication : BaseApp() {
         val brainSelector: BrainModeSelector
             get() = appViewModelInstance.brainSelector!!
 
-        /** 当前加载的 SKILL.md（启动时一次性加载，缓存用） */
+        /** 当前加载的 SKILL.md（首次读取后缓存，配置变更时失效） */
+        @Volatile
+        private var cachedSkills: List<com.apk.claw.android.octopus_mobile.SkillSpec>? = null
+
         @JvmStatic
         val skills: List<com.apk.claw.android.octopus_mobile.SkillSpec>
-            get() {
-                val mobileSkills = SkillManifest.loadFromAssets(instance, "skills/mobile")
-                // TV 设备额外加载 TV 专属 Skill（D-pad 按键等）
-                return if (DeviceUtils.isTvDevice(instance)) {
-                    val tvSkills = SkillManifest.loadFromAssets(instance, "skills/tv")
-                    mobileSkills + tvSkills
-                } else {
-                    mobileSkills
+            get() = cachedSkills ?: synchronized(this) {
+                cachedSkills ?: run {
+                    val mobileSkills = SkillManifest.loadFromAssets(instance, "skills/mobile")
+                    val loaded = if (DeviceUtils.isTvDevice(instance)) {
+                        val tvSkills = SkillManifest.loadFromAssets(instance, "skills/tv")
+                        mobileSkills + tvSkills
+                    } else {
+                        mobileSkills
+                    }
+                    cachedSkills = loaded
+                    loaded
                 }
             }
     }
@@ -99,6 +105,7 @@ open class ClawApplication : BaseApp() {
         super.onConfigurationChanged(newConfig)
         // 配置变化（如插拔显示器、切换 UiMode）可能改变 TV 判定，失效缓存以便重新探测
         DeviceUtils.invalidateTvCache()
+        cachedSkills = null
     }
 
     /**
@@ -185,6 +192,8 @@ open class ClawApplication : BaseApp() {
         }
 
         // ── 方案 F · 启动 Octopus Mobile 决策层 ──
+        runCatching { com.apk.claw.android.octopus_mobile.skill.PromptSkillStore.ensureSeeded() }
+            .onFailure { XLog.e(TAG, "PromptSkillStore seed failed", it) }
         initOctopusMobile()
         XLog.i(
             TAG,
@@ -199,8 +208,6 @@ open class ClawApplication : BaseApp() {
                 com.apk.claw.android.skill.SkillRegistry.loadAll(this)
                 XLog.i(TAG, "SkillRegistry loaded: ${com.apk.claw.android.skill.SkillRegistry.list().size} skills")
             }.onFailure { XLog.e(TAG, "SkillRegistry loadAll failed", it) }
-            runCatching { com.apk.claw.android.octopus_mobile.skill.PromptSkillStore.ensureSeeded() }
-                .onFailure { XLog.e(TAG, "PromptSkillStore seed failed", it) }
             runCatching {
                 if (KVUtils.getBoolean(LEGACY_TENTACLE_ENABLED_KEY, false)) {
                     XLog.w(TAG, "Legacy Tentacle client was removed; use the Octopus Mobile hub connection instead")

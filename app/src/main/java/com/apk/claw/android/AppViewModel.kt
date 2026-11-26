@@ -196,10 +196,6 @@ class AppViewModel : ViewModel() {
                 toolRegistry = ToolRegistry.getInstance(),
             )
             brainSelector = selector
-            selector.onModeChanged = { mode ->
-                XLog.i(TAG, "BrainMode switched: $mode")
-            }
-            selector.start(octopusScope, checkIntervalMs = 30_000)
 
             toolDispatcher = ToolCallDispatcher(client)
             val reporter = HeartbeatReporter(ClawApplication.instance, client, intervalMs = 30_000L)

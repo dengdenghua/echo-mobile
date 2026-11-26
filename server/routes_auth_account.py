@@ -496,6 +496,7 @@ def _browser_sync_truncate_history(payload_json: str) -> str:
 @router.post("/api/browser/sync/push")
 def browser_sync_push(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
+    m.rate_limit(f"bsync_push:{u['user_id']}", 60, 60)
     device_id = str(body.get("deviceId", "")).strip()
     data_type = str(body.get("dataType", "")).strip()
     payload = body.get("payload")
@@ -545,13 +546,19 @@ def browser_sync_pull(
     return {"items": items, "serverTs": m.now_ms()}
 
 
+BROWSER_SYNC_MAX_MERGE_ITEMS = 500
+
+
 @router.post("/api/browser/sync/merge")
 def browser_sync_merge(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
+    m.rate_limit(f"bsync_merge:{u['user_id']}", 30, 60)
     device_id = str(body.get("deviceId", "")).strip()
     items = body.get("items") or []
     if not isinstance(items, list):
         raise HTTPException(status_code=400, detail="items 必须是数组")
+    if len(items) > BROWSER_SYNC_MAX_MERGE_ITEMS:
+        raise HTTPException(status_code=400, detail=f"items 数量超限(上限 {BROWSER_SYNC_MAX_MERGE_ITEMS})")
     ts = m.now_ms()
     applied = 0
     with closing(m.db()) as c:
@@ -719,10 +726,5 @@ def invite_redeem(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) ->
 @router.get("/config")
 def app_config(request: Request) -> dict[str, Any]:
     env = (os.environ.get("SQUARE_BASE_URL") or "").strip()
-    if env:
-        square = env
-    else:
-        host = (request.headers.get("host") or "").split(":")[0]
-        root = host[4:] if host.startswith("api.") else host
-        square = f"https://club.{root}" if root else "https://ai.echo-age.com"
+    square = env if env else "https://ai.echo-age.com"
     return {"squareBaseUrl": square}

@@ -196,6 +196,7 @@ object PromptSkillStore {
         产出:把抓到的数据整理成结构化结果(列表/表格/JSON 文本)回给用户,别丢一堆原始 HTML。
     """.trimIndent()
 
+    @Synchronized
     fun all(): List<PromptSkill> {
         val json = KVUtils.getString(KEY, "")
         if (json.isEmpty()) return emptyList()
@@ -209,6 +210,7 @@ object PromptSkillStore {
     }
 
     /** 添加/覆盖(同名则替换,视为「更新技能」)。返回最终 id。 */
+    @Synchronized
     fun add(skill: PromptSkill): String {
         val list = all().toMutableList()
         val idx = list.indexOfFirst { it.name == skill.name }
@@ -217,6 +219,7 @@ object PromptSkillStore {
         return if (idx >= 0) list[idx].id else skill.id
     }
 
+    @Synchronized
     fun delete(id: String) = save(all().filterNot { it.id == id })
 
     /**
@@ -225,31 +228,61 @@ object PromptSkillStore {
      * 升级正文时 bump SEED_FLAG 版本即可让老装机重新对齐 —— 但只覆盖仍是内置(source=builtin)的技能,
      * 用户自己改过同名技能(source≠builtin)或已删除的一律不动。
      */
+    @Synchronized
     fun ensureSeeded() {
         if (KVUtils.getString(SEED_FLAG, "").isNotEmpty()) return
-        KVUtils.putString(SEED_FLAG, "1")
-        seedBuiltin("builtin_design_workflow", DESIGN_SKILL_NAME, DESIGN_SKILL_DESC, DESIGN_SKILL_BODY)
-        seedBuiltin("builtin_mobile_automation", MOBILE_SKILL_NAME, MOBILE_SKILL_DESC, MOBILE_SKILL_BODY)
-        seedBuiltin("builtin_design_styles", STYLE_SKILL_NAME, STYLE_SKILL_DESC, STYLE_SKILL_BODY)
-        seedBuiltin("builtin_web_scrape", SCRAPE_SKILL_NAME, SCRAPE_SKILL_DESC, SCRAPE_SKILL_BODY)
-    }
-
-    /** 不存在→种;仍是内置→更新到最新(保留用户的启用/停用);用户改过(source≠builtin)→不动。 */
-    private fun seedBuiltin(id: String, name: String, desc: String, body: String) {
-        val existing = all().firstOrNull { it.name == name }
-        if (existing != null && existing.source != "builtin") return
-        add(
+        val builtins = listOf(
             PromptSkill(
-                id = existing?.id ?: id,
-                name = name,
-                description = desc,
-                body = body,
-                enabled = existing?.enabled ?: true,
-                source = "builtin",
+                "builtin_design_workflow",
+                DESIGN_SKILL_NAME,
+                DESIGN_SKILL_DESC,
+                DESIGN_SKILL_BODY,
+                true,
+                0L,
+                "builtin",
+            ),
+            PromptSkill(
+                "builtin_mobile_automation",
+                MOBILE_SKILL_NAME,
+                MOBILE_SKILL_DESC,
+                MOBILE_SKILL_BODY,
+                true,
+                0L,
+                "builtin",
+            ),
+            PromptSkill(
+                "builtin_design_styles",
+                STYLE_SKILL_NAME,
+                STYLE_SKILL_DESC,
+                STYLE_SKILL_BODY,
+                true,
+                0L,
+                "builtin",
+            ),
+            PromptSkill(
+                "builtin_web_scrape",
+                SCRAPE_SKILL_NAME,
+                SCRAPE_SKILL_DESC,
+                SCRAPE_SKILL_BODY,
+                true,
+                0L,
+                "builtin",
             ),
         )
+        val merged = all().toMutableList()
+        for (skill in builtins) {
+            val idx = merged.indexOfFirst { it.name == skill.name }
+            if (idx < 0) {
+                merged.add(skill)
+            } else if (merged[idx].source == "builtin") {
+                merged[idx] = skill.copy(id = merged[idx].id, enabled = merged[idx].enabled)
+            }
+        }
+        save(merged)
+        KVUtils.putString(SEED_FLAG, "1")
     }
 
+    @Synchronized
     fun setEnabled(id: String, enabled: Boolean) {
         save(all().map { if (it.id == id) it.copy(enabled = enabled) else it })
     }
