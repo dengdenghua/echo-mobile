@@ -29,6 +29,7 @@ import com.apk.claw.android.account.AccountFeature
 import com.apk.claw.android.ui.account.SignInPrompt
 import com.apk.claw.android.account.AccountRepository
 import com.apk.claw.android.octopus_mobile.safety.SsrfSafeHttp
+import com.apk.claw.android.octopus_mobile.safety.WebViewUrlPolicy
 import com.apk.claw.android.tool.ToolRegistry
 import com.apk.claw.android.utils.XLog
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +54,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+@Suppress("ReturnCount", "CyclomaticComplexMethod")
 class OctopusBridge(
     private val manifest: PluginManifest,
     private val activityRef: WeakReference<Activity>? = null,
@@ -70,6 +72,19 @@ class OctopusBridge(
             .build()
     }
     private var webViewRef: WeakReference<WebView>? = null
+    @Volatile
+    private var trustedLocalPrefixes: List<String> = emptyList()
+    @Volatile
+    private var currentPageUrl: String? = null
+
+    internal fun configureTrustedOrigin(initialPageUrl: String, allowedPrefixes: List<String>) {
+        trustedLocalPrefixes = allowedPrefixes.toList()
+        currentPageUrl = initialPageUrl
+    }
+
+    internal fun updateCurrentPageUrl(url: String?) {
+        currentPageUrl = url
+    }
 
     internal fun attachWebView(webView: WebView) {
         webViewRef = WeakReference(webView)
@@ -78,26 +93,51 @@ class OctopusBridge(
     /** WebView 销毁时调用:取消所有后台协程,避免回调到已销毁的 WebView。 */
     fun detach() {
         ioScope.cancel()
+        currentPageUrl = null
+        trustedLocalPrefixes = emptyList()
         webViewRef?.clear()
         webViewRef = null
     }
 
-    @JavascriptInterface
-    fun pluginId(): String = manifest.id
+    @Suppress("ReturnCount")
+    internal fun isTrustedMiniAppDocument(): Boolean {
+        val prefixes = trustedLocalPrefixes
+        if (!WebViewUrlPolicy.fileNavigation(currentPageUrl, prefixes).allow) return false
+        val wv = webViewRef?.get() ?: return true
+        val mainLooper = Looper.getMainLooper()
+        if (mainLooper != null && Looper.myLooper() == mainLooper) {
+            val liveUrl = wv.url ?: currentPageUrl
+            return WebViewUrlPolicy.fileNavigation(liveUrl, prefixes).allow
+        }
+        if (mainLooper == null) return true
+        var liveUrl: String? = null
+        val latch = CountDownLatch(1)
+        val posted = mainHandler.post {
+            liveUrl = webViewRef?.get()?.url ?: currentPageUrl
+            latch.countDown()
+        }
+        if (!posted || !latch.await(ORIGIN_CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return false
+        return WebViewUrlPolicy.fileNavigation(liveUrl, prefixes).allow
+    }
 
     @JavascriptInterface
-    fun pluginName(): String = manifest.name
+    fun pluginId(): String = if (isTrustedMiniAppDocument()) manifest.id else ""
 
     @JavascriptInterface
-    fun pluginVersion(): String = manifest.version
+    fun pluginName(): String = if (isTrustedMiniAppDocument()) manifest.name else ""
+
+    @JavascriptInterface
+    fun pluginVersion(): String = if (isTrustedMiniAppDocument()) manifest.version else ""
 
     @JavascriptInterface
     fun reportAction(actionType: String, paramsJson: String?) {
+        if (!isTrustedMiniAppDocument()) return
         MiniAppActionBus.onReportedAction(manifest.id, actionType, paramsJson)
     }
 
     @JavascriptInterface
     fun callTool(name: String, argsJson: String?): String {
+        if (!isTrustedMiniAppDocument()) return err("untrusted document origin")
         if (!PermissionGate.allowTool(manifest, name)) return err("tool not permitted: $name")
         val args = parseArgs(argsJson)
         val r = ToolRegistry.withUntrustedSource { ToolRegistry.executeTool(name, args) }
@@ -106,6 +146,9 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun callToolAsync(name: String, argsJson: String?, callbackId: String) {
+        if (!isTrustedMiniAppDocument()) {
+            postCallback(callbackId, err("untrusted document origin")); return
+        }
         if (!PermissionGate.allowTool(manifest, name)) {
             postCallback(callbackId, err("tool not permitted: $name")); return
         }
@@ -119,6 +162,9 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun httpFetch(url: String, optionsJson: String?, callbackId: String) {
+        if (!isTrustedMiniAppDocument()) {
+            postCallback(callbackId, err("untrusted document origin")); return
+        }
         val u = url.trim()
         if (u.isBlank()) { postCallback(callbackId, err("url required")); return }
         if (!PermissionGate.allowHost(manifest, u)) {
@@ -175,6 +221,9 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun pay(orderJson: String?, callbackId: String) {
+        if (!isTrustedMiniAppDocument()) {
+            postCallback(callbackId, err("untrusted document origin")); return
+        }
         if (!PermissionGate.allowPay(manifest)) {
             postCallback(callbackId, err("pay not granted")); return
         }
@@ -221,6 +270,7 @@ class OctopusBridge(
     /** 同步支付(遗留兼容):分段 await 以响应中断,网络调用受 [PAY_NETWORK_TIMEOUT_MS] 限制。优先使用异步 [pay]。 */
     @JavascriptInterface
     fun paySync(orderJson: String?): String {
+        if (!isTrustedMiniAppDocument()) return err("untrusted document origin")
         if (!PermissionGate.allowPay(manifest)) return err("pay not granted")
         val o = runCatching { JSONObject(orderJson ?: "{}") }.getOrNull()
             ?: return err("invalid order JSON")
@@ -271,6 +321,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun deviceAutomate(cap: String, argsJson: String?): String {
+        if (!isTrustedMiniAppDocument()) return err("untrusted document origin")
         if (!PermissionGate.allowDevice(manifest, cap)) return err("device cap not granted: $cap")
         val args = parseArgs(argsJson)
         val r = ToolRegistry.withUntrustedSource { ToolRegistry.executeTool(cap, args) }
@@ -279,6 +330,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun showToast(message: String) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         val msg = message.take(200)
         mainHandler.post { Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show() }
@@ -286,6 +338,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun vibrate(patternJson: String?) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         val pattern = runCatching {
             val arr = JSONArray(patternJson ?: "[100]")
@@ -317,6 +370,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun copyToClipboard(text: String) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         mainHandler.post {
             val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -326,6 +380,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun readClipboard(): String {
+        if (!isTrustedMiniAppDocument()) return ""
         val activity = activityRef?.get() ?: return ""
         return runCatching {
             val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -335,6 +390,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun share(title: String?, text: String?, url: String?) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         val shareText = buildString {
             if (!text.isNullOrBlank()) append(text)
@@ -352,13 +408,26 @@ class OctopusBridge(
     }
 
     internal fun openExternalUrlDirect(url: String) {
-        openExternalUrl(url)
+        openExternalUrlValidated(url)
     }
 
     @JavascriptInterface
     fun openExternalUrl(url: String) {
+        if (!isTrustedMiniAppDocument()) return
+        openExternalUrlValidated(url)
+    }
+
+    internal fun isSafeExternalUrl(url: String?): Boolean {
+        val trimmed = url?.trim().orEmpty()
+        return WebViewUrlPolicy.navigation(trimmed, allowBlank = false).allow &&
+            WebViewUrlPolicy.schemeOf(trimmed) in ALLOWED_EXTERNAL_SCHEMES
+    }
+
+    private fun openExternalUrlValidated(url: String) {
+        val trimmed = url.trim()
+        if (!isSafeExternalUrl(trimmed)) return
         val activity = activityRef?.get() ?: return
-        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return
         mainHandler.post {
             runCatching {
                 activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -368,6 +437,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun openMiniApp(appId: String) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         mainHandler.post {
             val target = MiniAppRegistry.get(appId)
@@ -382,18 +452,21 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun closeMiniApp() {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         mainHandler.post { activity.finish() }
     }
 
     @JavascriptInterface
     fun setTitle(title: String) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         mainHandler.post { activity.title = title }
     }
 
     @JavascriptInterface
     fun setStatusBarColor(colorStr: String, isLight: Boolean) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         mainHandler.post {
             try {
@@ -410,6 +483,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun setNavigationBarColor(colorStr: String, isLight: Boolean) {
+        if (!isTrustedMiniAppDocument()) return
         val activity = activityRef?.get() ?: return
         mainHandler.post {
             try {
@@ -425,6 +499,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun storageGet(key: String, defValue: String?): String {
+        if (!isTrustedMiniAppDocument()) return defValue ?: ""
         val prefs = activityRef?.get()
             ?.getSharedPreferences(STORAGE_PREFIX + manifest.id, Context.MODE_PRIVATE) ?: return defValue ?: ""
         return prefs.getString(key, defValue) ?: defValue ?: ""
@@ -432,6 +507,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun storageSet(key: String, value: String?) {
+        if (!isTrustedMiniAppDocument()) return
         val prefs = activityRef?.get()
             ?.getSharedPreferences(STORAGE_PREFIX + manifest.id, Context.MODE_PRIVATE) ?: return
         prefs.edit().putString(key, value).apply()
@@ -439,6 +515,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun storageRemove(key: String) {
+        if (!isTrustedMiniAppDocument()) return
         val prefs = activityRef?.get()
             ?.getSharedPreferences(STORAGE_PREFIX + manifest.id, Context.MODE_PRIVATE) ?: return
         prefs.edit().remove(key).apply()
@@ -446,6 +523,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun storageClear() {
+        if (!isTrustedMiniAppDocument()) return
         val prefs = activityRef?.get()
             ?.getSharedPreferences(STORAGE_PREFIX + manifest.id, Context.MODE_PRIVATE) ?: return
         prefs.edit().clear().apply()
@@ -453,6 +531,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun storageKeys(): String {
+        if (!isTrustedMiniAppDocument()) return "[]"
         val prefs = activityRef?.get()
             ?.getSharedPreferences(STORAGE_PREFIX + manifest.id, Context.MODE_PRIVATE)
             ?: return "[]"
@@ -462,6 +541,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun installShortcut(): String {
+        if (!isTrustedMiniAppDocument()) return err("untrusted document origin")
         val activity = activityRef?.get() ?: return err("activity unavailable")
         return try {
             val launcherIntent = Intent(activity, MiniAppActivity::class.java).apply {
@@ -484,11 +564,14 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun navigate(page: String) {
+        if (!isTrustedMiniAppDocument()) return
         val wv = webViewRef?.get() ?: return
         val activity = activityRef?.get() ?: return
         val baseDir = findPluginDir(activity, manifest) ?: return
         val target = resolveInsidePlugin(baseDir, page) ?: return
-        mainHandler.post { wv.loadUrl(target.toURI().toString()) }
+        val targetUrl = target.toURI().toString()
+        updateCurrentPageUrl(targetUrl)
+        mainHandler.post { wv.loadUrl(targetUrl) }
     }
 
     /** 只允许跳转到插件沙箱目录内的文件，阻断 ../ 路径逃逸到应用私有数据。 */
@@ -505,6 +588,7 @@ class OctopusBridge(
 
     @JavascriptInterface
     fun navigateBack(): Boolean {
+        if (!isTrustedMiniAppDocument()) return false
         val wv = webViewRef?.get() ?: return false
         val canGo = wv.canGoBack()
         if (canGo) mainHandler.post { wv.goBack() }
@@ -535,7 +619,10 @@ class OctopusBridge(
 
     private fun postCallback(callbackId: String, resultJson: String) {
         val wv = webViewRef?.get() ?: return
+        val prefixes = trustedLocalPrefixes
         mainHandler.post {
+            val liveUrl = wv.url ?: currentPageUrl
+            if (!WebViewUrlPolicy.fileNavigation(liveUrl, prefixes).allow) return@post
             val quoted = JSONObject.quote(resultJson)
             val quotedCb = JSONObject.quote(callbackId)
             wv.evaluateJavascript("window.octopus._recv($quotedCb, $quoted)", null)
@@ -579,7 +666,9 @@ class OctopusBridge(
         private const val PAY_CONFIRM_TIMEOUT_MS = 15_000L
         private const val PAY_NETWORK_TIMEOUT_MS = 15_000L
         private const val POLL_INTERVAL_MS = 500L
+        private const val ORIGIN_CHECK_TIMEOUT_MS = 1_000L
         private const val STORAGE_PREFIX = "miniapp_storage_"
+        private val ALLOWED_EXTERNAL_SCHEMES = setOf("http", "https")
 
         const val SHIM_JS = """
 (function () {

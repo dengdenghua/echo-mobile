@@ -6,6 +6,7 @@ import asyncio
 import base64
 import datetime
 import hmac
+import inspect
 import json
 import os
 import re
@@ -20,7 +21,10 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 router = APIRouter()
 
 _SITE_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,30}")
+_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _SITE_REQUEST_TIMEOUT_S = 15.0
+MAX_SITE_RESPONSE_B64 = 8 * 1024 * 1024
+PAIR_CODE_MAX_ATTEMPTS = 5
 
 _SITE_OFFLINE_HTML = (
     "<!doctype html><html lang=zh><meta charset=utf-8>"
@@ -42,10 +46,12 @@ _SITE_NOTFOUND_HTML = (
     "<div><h1>🔍 站点不存在</h1><p>这个短链还没有绑定任何个人网页。</p></div></html>"
 )
 _SITE_PAGE_CSP = (
+    "sandbox allow-scripts allow-forms; "
     "default-src 'self'; img-src 'self' data: https:; media-src 'self' data: https:; "
     "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; "
     "base-uri 'none'; form-action 'none'"
 )
+_SITE_CSP = _SITE_PAGE_CSP
 
 VOICE_TOOLS: list[dict[str, Any]] = [
     {"type": "function", "name": "get_credit_balance",
@@ -89,16 +95,23 @@ def _core() -> Any:
 
 
 @router.post("/remote/pair/start")
-def remote_pair_start(body: dict[str, Any] = None, u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
+def remote_pair_start(
+    request: Request,
+    body: dict[str, Any] = None,
+    u: sqlite3.Row = Depends(_actor_dep),
+) -> dict[str, Any]:
     m = _core()
+    m.rate_limit(f"pair_start:{u['user_id']}", 15, 60)
+    m.rate_limit(f"pair_start_ip:{m.client_ip(request)}", 30, 60)
     device_name = str((body or {}).get("deviceName", "")).strip()[:64]
     ttl_ms = 5 * 60 * 1000
     ts = m.now_ms()
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         code = m._new_pair_code(c)
         c.execute(
-            "INSERT INTO remote_pair_codes(code, user_id, device_name, expires_at, created_at) "
-            "VALUES(?,?,?,?,?)",
+            "INSERT INTO remote_pair_codes(code, user_id, device_name, expires_at, created_at, failed_attempts) "
+            "VALUES(?,?,?,?,?,0)",
             (code, u["user_id"], device_name, ts + ttl_ms, ts),
         )
         c.commit()
@@ -106,23 +119,53 @@ def remote_pair_start(body: dict[str, Any] = None, u: sqlite3.Row = Depends(_act
 
 
 @router.post("/remote/pair/claim")
-def remote_pair_claim(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
+def remote_pair_claim(
+    body: dict[str, Any],
+    request: Request,
+    u: sqlite3.Row = Depends(_actor_dep),
+) -> dict[str, Any]:
     m = _core()
+    m.rate_limit(f"pair_claim:{u['user_id']}", 10, 60)
+    m.rate_limit(f"pair_claim_ip:{m.client_ip(request)}", 20, 60)
     code = str(body.get("code", "")).strip()
     device_name = str(body.get("deviceName", "")).strip()[:64] or "Octopus Mobile"
     if not re.fullmatch(r"\d{6,9}", code):
         raise HTTPException(status_code=400, detail="配对码格式不正确")
-    device_id = str(body.get("deviceId", "")).strip() or ("d_" + secrets.token_hex(8))
+    raw_device_id = str(body.get("deviceId", "")).strip()
+    if raw_device_id and not _DEVICE_ID_RE.fullmatch(raw_device_id):
+        raise HTTPException(status_code=400, detail="deviceId 格式非法")
+    device_id = raw_device_id or ("d_" + secrets.token_hex(8))
     secret = "rt_" + secrets.token_urlsafe(32)
     ts = m.now_ms()
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         rec = c.execute("SELECT * FROM remote_pair_codes WHERE code = ?", (code,)).fetchone()
         if rec is None or rec["expires_at"] < ts or rec["claimed_device_id"]:
+            c.execute(
+                "UPDATE remote_pair_codes SET failed_attempts = failed_attempts + 1 "
+                "WHERE user_id = ? AND claimed_device_id = ''",
+                (u["user_id"],),
+            )
+            c.execute(
+                "DELETE FROM remote_pair_codes WHERE user_id = ? AND claimed_device_id = '' AND failed_attempts >= ?",
+                (u["user_id"], PAIR_CODE_MAX_ATTEMPTS),
+            )
+            c.commit()
             raise HTTPException(status_code=400, detail="配对码无效或已过期")
         if rec["user_id"] != u["user_id"]:
+            c.execute(
+                "UPDATE remote_pair_codes SET failed_attempts = failed_attempts + 1 WHERE code = ?",
+                (code,),
+            )
+            c.execute(
+                "DELETE FROM remote_pair_codes WHERE code = ? AND failed_attempts >= ?",
+                (code, PAIR_CODE_MAX_ATTEMPTS),
+            )
+            c.commit()
             raise HTTPException(status_code=403, detail="配对码不属于当前账号")
         existing = c.execute("SELECT user_id FROM remote_devices WHERE device_id = ?", (device_id,)).fetchone()
         if existing and existing["user_id"] != u["user_id"]:
+            c.rollback()
             raise HTTPException(status_code=409, detail="该设备已绑定到其他账号,无法夺取所有权")
         c.execute(
             "INSERT INTO remote_devices(device_id, user_id, device_name, token_hash, created_at, last_seen, revoked) "
@@ -257,14 +300,14 @@ async def public_site(slug: str, request: Request, path: str = "") -> Response:
     binding = _load_site(slug.strip().lower())
     if binding is None or binding["disabled"]:
         return HTMLResponse(_SITE_NOTFOUND_HTML, status_code=404)
-    if ".." in path:
+    if ".." in path or "\\" in path:
         return PlainTextResponse("非法路径", status_code=400)
     device_id = binding["device_id"]
     if not await m.remote_hub.is_online(device_id):
         return HTMLResponse(_SITE_OFFLINE_HTML, status_code=503)
 
     req_id = secrets.token_hex(12)
-    fut = await m.remote_hub.open_http_request(req_id)
+    fut = await m.remote_hub.open_http_request(req_id, device_id=device_id)
     sent = await m.remote_hub.send_to_device(device_id, {
         "type": "http",
         "id": req_id,
@@ -284,6 +327,8 @@ async def public_site(slug: str, request: Request, path: str = "") -> Response:
     body = b""
     b64 = reply.get("bodyB64")
     if b64:
+        if not isinstance(b64, str) or len(b64) > MAX_SITE_RESPONSE_B64:
+            return PlainTextResponse("站点响应体过大", status_code=502)
         try:
             body = base64.b64decode(b64)
         except Exception:
@@ -387,7 +432,7 @@ async def remote_device_ws(ws: WebSocket, device_id: str = "", device_token: str
                 if msg.get("type") == "device_info":
                     await m.remote_hub.update_device_info(device_id, msg)
                 elif msg.get("type") == "http_response":
-                    await m.remote_hub.resolve_http_response(str(msg.get("id", "")), msg)
+                    await m.remote_hub.resolve_http_response(str(msg.get("id", "")), msg, device_id=device_id)
                 else:
                     await m.remote_hub.send_to_consoles(device_id, msg)
     except WebSocketDisconnect:
@@ -648,16 +693,21 @@ async def _voice_relay(client_ws: WebSocket, upstream: Any, meter: "_VoiceMeter"
         try:
             while not stop.is_set():
                 text = await client_ws.receive_text()
-                if '"voice.tool_result"' in text:
-                    try:
-                        res = json.loads(text)
-                    except (ValueError, TypeError):
-                        res = None
-                    if isinstance(res, dict) and res.get("type") == "voice.tool_result":
-                        fut = pending_tools.get(str(res.get("callId") or ""))
+                try:
+                    parsed = json.loads(text)
+                except (ValueError, TypeError):
+                    parsed = None
+                if isinstance(parsed, dict):
+                    msg_type = str(parsed.get("type") or "").strip()
+                    if msg_type == "voice.tool_result":
+                        fut = pending_tools.get(str(parsed.get("callId") or ""))
                         if fut is not None and not fut.done():
-                            fut.set_result(res.get("result"))
+                            fut.set_result(parsed.get("result"))
                         continue
+                    if msg_type == "session.update":
+                        continue
+                elif "session.update" in text:
+                    continue
                 await upstream.send(text)
         except WebSocketDisconnect:
             reason["v"] = "client_closed"
@@ -833,7 +883,7 @@ def voice_prefs_set(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) 
     return {"ok": True, "voice": voice or m.VOICE_REALTIME_VOICE, "persona": persona}
 
 
-def _enroll_voice_id(user_id: str, data_uri: str) -> str:
+async def _enroll_voice_id(user_id: str, data_uri: str) -> str:
     m = _core()
     if not m.QWEN_API_KEY or not m.QWEN_BASE_URL:
         return ""
@@ -846,33 +896,46 @@ def _enroll_voice_id(user_id: str, data_uri: str) -> str:
         "action": "create", "target_model": m.VOICE_ENROLL_TARGET,
         "preferred_name": name or "octuser", "audio": {"data": data_uri}}}
     try:
-        r = httpx.post(url, json=body, timeout=60.0, headers={
-            "Authorization": "Bearer " + m.QWEN_API_KEY, "Content-Type": "application/json"})
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            r = await client.post(url, json=body, headers={
+                "Authorization": "Bearer " + m.QWEN_API_KEY, "Content-Type": "application/json"})
         return str(((r.json().get("output") or {}).get("voice")) or "")
     except Exception:
         return ""
 
 
-@router.post("/voice/clone")
-def voice_clone(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
+def _save_cloned_voice(user_id: str, voice_id: str) -> None:
     m = _core()
+    with closing(m.db()) as c:
+        c.execute(
+            "INSERT INTO voice_prefs(user_id, voice, cloned_voice, updated_at) VALUES(?, 'cloned', ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET cloned_voice=excluded.cloned_voice, "
+            "voice='cloned', updated_at=excluded.updated_at",
+            (user_id, voice_id, m.now_ms()),
+        )
+        c.commit()
+
+
+@router.post("/voice/clone")
+async def voice_clone(
+    body: dict[str, Any],
+    request: Request,
+    u: sqlite3.Row = Depends(_actor_dep),
+) -> dict[str, Any]:
+    m = _core()
+    m.rate_limit(f"voice_clone:{u['user_id']}", 5, 60)
+    m.rate_limit(f"voice_clone_ip:{m.client_ip(request)}", 10, 60)
     audio = str(body.get("audio", "")).strip()
     if not audio:
         raise HTTPException(status_code=400, detail="缺少音频样本")
     if len(audio) > 14_000_000:
         raise HTTPException(status_code=413, detail="音频过大(≤10MB)")
     data_uri = audio if audio.startswith("data:") else "data:audio/wav;base64," + audio
-    voice_id = m._enroll_voice_id(u["user_id"], data_uri)
+    enroll_res = m._enroll_voice_id(u["user_id"], data_uri)
+    voice_id = (await enroll_res) if inspect.isawaitable(enroll_res) else enroll_res
     if not voice_id:
         raise HTTPException(status_code=502, detail="声音复刻失败,请换一段更清晰的录音重试")
-    with closing(m.db()) as c:
-        c.execute(
-            "INSERT INTO voice_prefs(user_id, voice, cloned_voice, updated_at) VALUES(?, 'cloned', ?, ?) "
-            "ON CONFLICT(user_id) DO UPDATE SET cloned_voice=excluded.cloned_voice, "
-            "voice='cloned', updated_at=excluded.updated_at",
-            (u["user_id"], voice_id, m.now_ms()),
-        )
-        c.commit()
+    await m._run_sync(_save_cloned_voice, u["user_id"], voice_id)
     return {"ok": True, "voiceId": voice_id}
 
 

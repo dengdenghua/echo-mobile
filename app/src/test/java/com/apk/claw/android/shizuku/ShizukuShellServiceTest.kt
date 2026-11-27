@@ -63,6 +63,8 @@ class ShizukuShellServiceTest {
         assertFalse(invokeIsCommandAllowed("reboot"))
         assertFalse(invokeIsCommandAllowed("/system/bin/su"))
         assertFalse(invokeIsCommandAllowed("cat /data/data/com.example/files/secrets"))
+        assertFalse(invokeIsCommandAllowed("cat /data/user/0/com.example/files/secrets"))
+        assertFalse(invokeIsCommandAllowed("cat /data/user_de/0/com.example/files/secrets"))
     }
 
     @Test
@@ -72,6 +74,8 @@ class ShizukuShellServiceTest {
         assertTrue(invokeHasInjectionPattern("input tap 100 200 || rm -rf /"))
         assertTrue(invokeHasInjectionPattern("input tap `id`"))
         assertTrue(invokeHasInjectionPattern("input tap \$(id)"))
+        assertTrue(invokeHasInjectionPattern("echo pwned > /sdcard/out.txt"))
+        assertTrue(invokeHasInjectionPattern("cat < /sdcard/in.txt"))
     }
 
     @Test

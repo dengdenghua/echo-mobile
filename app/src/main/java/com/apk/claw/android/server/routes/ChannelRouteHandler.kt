@@ -7,6 +7,8 @@ import com.google.gson.JsonObject
 import fi.iki.elonen.NanoHTTPD
 
 private const val MIME_JSON = "application/json"
+private const val DEFAULT_HTTP_PORT = 80
+private const val DEFAULT_HTTPS_PORT = 443
 
 /**
  * 通道配置 & LLM 配置 & 鉴权检查路由
@@ -177,20 +179,7 @@ class ChannelRouteHandler : RouteHandler {
 
     private fun handlePostLlm(session: NanoHTTPD.IHTTPSession, ctx: RouteContext): NanoHTTPD.Response {
         val json = ctx.readJsonBody(session)
-
-        if (json.has("llmApiKey")) {
-            val value = json.get("llmApiKey").asString
-            if (!ctx.isMaskedValue(value)) {
-                KVUtils.setLlmApiKey(value)
-            }
-        }
-        if (json.has("llmBaseUrl")) {
-            KVUtils.setLlmBaseUrl(json.get("llmBaseUrl").asString)
-        }
-        if (json.has("llmModelName")) {
-            val value = json.get("llmModelName").asString.trim()
-            KVUtils.setLlmModelName(if (value.isEmpty()) "" else value)
-        }
+        applyLlmConfigEntries(json, ctx::isMaskedValue)
 
         ConfigServerManager.notifyConfigChanged()
 
@@ -198,6 +187,58 @@ class ChannelRouteHandler : RouteHandler {
             addProperty("code", 0)
             addProperty("message", "ok")
         }
-        return ctx.corsResponse(NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, MIME_JSON, result.toString()))
+        return ctx.corsResponse(
+            NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, MIME_JSON, result.toString()),
+        )
+    }
+
+    internal fun applyLlmConfigEntries(json: JsonObject, isMasked: (String) -> Boolean) {
+        val oldBaseUrl = KVUtils.getLlmBaseUrl()
+        var providedNewKey = false
+        if (json.has("llmApiKey")) {
+            val value = json.get("llmApiKey").asString
+            if (!isMasked(value)) {
+                KVUtils.setLlmApiKey(value)
+                providedNewKey = true
+            }
+        }
+        if (json.has("llmBaseUrl")) {
+            val newBaseUrl = json.get("llmBaseUrl").asString.trim()
+            if (isDifferentLlmHost(oldBaseUrl, newBaseUrl) && !providedNewKey) {
+                KVUtils.setLlmApiKey("")
+            }
+            KVUtils.setLlmBaseUrl(newBaseUrl)
+        }
+        if (json.has("llmModelName")) {
+            val value = json.get("llmModelName").asString.trim()
+            KVUtils.setLlmModelName(if (value.isEmpty()) "" else value)
+        }
+    }
+
+    @Suppress("ReturnCount")
+    internal fun isDifferentLlmHost(oldUrl: String, newUrl: String): Boolean {
+        val oldTrimmed = oldUrl.trim()
+        val newTrimmed = newUrl.trim()
+        if (oldTrimmed.equals(newTrimmed, ignoreCase = true) || newTrimmed.isEmpty()) return false
+        val oldOrigin = endpointOrigin(oldTrimmed)
+        val newOrigin = endpointOrigin(newTrimmed)
+        return oldOrigin == null || newOrigin == null || oldOrigin != newOrigin
+    }
+
+    @Suppress("ReturnCount")
+    private fun endpointOrigin(rawUrl: String): String? {
+        if (rawUrl.isBlank()) return null
+        return runCatching {
+            val uri = java.net.URI(rawUrl)
+            val scheme = uri.scheme?.lowercase() ?: return@runCatching null
+            val host = uri.host?.lowercase()?.trim('[', ']') ?: return@runCatching null
+            val port = when {
+                uri.port != -1 -> uri.port
+                scheme == "https" -> DEFAULT_HTTPS_PORT
+                scheme == "http" -> DEFAULT_HTTP_PORT
+                else -> -1
+            }
+            "$scheme://$host:$port"
+        }.getOrNull()
     }
 }

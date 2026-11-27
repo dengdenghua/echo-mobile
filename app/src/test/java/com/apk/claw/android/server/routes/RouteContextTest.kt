@@ -181,4 +181,25 @@ class RouteContextTest {
         `when`(session.headers).thenReturn(emptyMap())
         assertEquals("unknown", routeContext.sourceOf(session))
     }
+
+    // ==================== 请求体上限保护 ====================
+
+    @Test
+    fun `readJsonBody parses valid utf8 body within cap`() {
+        val payload = """{"msg":"你好"}""".toByteArray(Charsets.UTF_8)
+        val session = mock(NanoHTTPD.IHTTPSession::class.java)
+        `when`(session.headers).thenReturn(mapOf("content-length" to payload.size.toString()))
+        `when`(session.inputStream).thenReturn(payload.inputStream())
+        val parsed = routeContext.readJsonBody(session)
+        assertEquals("你好", parsed.get("msg").asString)
+    }
+
+    @Test
+    fun `readJsonBody rejects oversized Content-Length before allocating`() {
+        val session = mock(NanoHTTPD.IHTTPSession::class.java)
+        val tooLarge = (RouteContext.MAX_BODY_BYTES + 1L).toString()
+        `when`(session.headers).thenReturn(mapOf("content-length" to tooLarge))
+        val parsed = routeContext.readJsonBody(session)
+        assertTrue(parsed.entrySet().isEmpty())
+    }
 }

@@ -55,7 +55,9 @@ data class PluginManifest(
     @SerializedName("allow_device")
     val allowDevice: List<String> = emptyList(),
     @SerializedName("allow_pay")
-    val allowPay: Boolean = false
+    val allowPay: Boolean = false,
+    @SerializedName("connect", alternate = ["connects"])
+    val connects: List<String> = emptyList(),
 ) {
     companion object {
         private val gson = Gson()
@@ -98,6 +100,7 @@ data class PluginManifest(
             match = list(m.match),
             exclude = list(m.exclude),
             grants = list(m.grants),
+            connects = list(m.connects),
             requires = list(m.requires),
             resources = m.resources.orEmptyMap(),
         )

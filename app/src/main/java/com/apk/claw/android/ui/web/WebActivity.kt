@@ -107,6 +107,7 @@ class WebActivity : BaseActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     private fun initWebView(url: String) {
         val verdict = WebViewUrlPolicy.navigation(url, allowBlank = false)
         if (!verdict.allow) {
@@ -121,6 +122,10 @@ class WebActivity : BaseActivity() {
                 domStorageEnabled = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                allowFileAccess = false
+                allowContentAccess = false
+                allowFileAccessFromFileURLs = false
+                allowUniversalAccessFromFileURLs = false
             }
 
             webViewClient = object : WebViewClient() {
@@ -166,6 +171,7 @@ class WebActivity : BaseActivity() {
      * 用于对话页 Agent 产物(preview_html / generate_app)的全屏预览。
      */
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION")
     private fun initWebViewWithHtml(html: String) {
         webView = findViewById(R.id.webView)
         webView.apply {
@@ -174,6 +180,10 @@ class WebActivity : BaseActivity() {
                 domStorageEnabled = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                allowFileAccess = false
+                allowContentAccess = false
+                allowFileAccessFromFileURLs = false
+                allowUniversalAccessFromFileURLs = false
                 // 允许预览里的远程图片素材(<img>/CSS 背景)加载,兼容模式兜底 http 图。
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             }

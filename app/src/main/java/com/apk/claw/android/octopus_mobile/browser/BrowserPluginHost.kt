@@ -2,14 +2,29 @@ package com.apk.claw.android.octopus_mobile.browser
 
 import android.content.Context
 import android.util.Log
+import com.apk.claw.android.octopus_mobile.safety.SsrfSafeDns
+import com.apk.claw.android.octopus_mobile.safety.SsrfSafeHttp
 import com.apk.claw.android.utils.OctoHttp
 import com.google.gson.Gson
 import okhttp3.Request
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 
 object BrowserPluginHost {
 
     private const val TAG = "BrowserPluginHost"
+    private const val MAX_SCRIPT_ASSET_BYTES = 10 * 1024 * 1024
+    private const val STREAM_CHUNK_BYTES = 8 * 1024
+
+    private val ssrfSafeHttp by lazy {
+        OctoHttp.shared.newBuilder()
+            .dns(SsrfSafeDns)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     data class UserScriptEntry(
         val id: String,
@@ -25,6 +40,7 @@ object BrowserPluginHost {
         val css: String,
         val enabled: Boolean = true,
         val blockRules: List<Regex> = emptyList(),
+        val connects: Set<String> = emptySet(),
     ) {
         fun matches(url: String, host: String): Boolean {
             if (!enabled) return false
@@ -135,6 +151,7 @@ object BrowserPluginHost {
 
     // ── 从 PluginManifest 构建 UserScriptEntry ──
 
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "ReturnCount")
     fun buildEntryFromManifest(
         manifest: com.apk.claw.android.plugin.PluginManifest,
         dir: File?,
@@ -180,12 +197,14 @@ object BrowserPluginHost {
             downloadRequires(manifest.requires, context)
         } else ""
 
-        val grants = manifest.grants.toSet()
+        val grants = resolveEffectiveGrants(manifest.grants.toSet(), grantNone = false)
+        val connects = manifest.connects.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val bridgeScript = buildBridgeScript(grants)
 
         val css = manifest.css
         val cssWrapper = if (css.isNotBlank()) {
-            "(function(){var s=document.createElement('style');s.textContent=${gson.toJson(css)};document.head.appendChild(s);})();\n"
+            "(function(){var s=document.createElement('style');" +
+                "s.textContent=${gson.toJson(css)};document.head.appendChild(s);})();\n"
         } else ""
 
         val wrapped = "(function(){\n${bridgeScript}\n${requiresJs}\n${js}\n})();\n"
@@ -204,6 +223,7 @@ object BrowserPluginHost {
             css = "",
             enabled = true,
             blockRules = blockRegexes,
+            connects = connects,
         )
     }
 
@@ -216,7 +236,8 @@ object BrowserPluginHost {
 
         val matchRegexes = (script.match + script.include).mapNotNull { UserscriptParser.matchPatternToRegex(it) }
         val excludeRegexes = script.exclude.mapNotNull { UserscriptParser.matchPatternToRegex(it) }
-        val grants = script.grants.toSet()
+        val grants = resolveEffectiveGrants(script.grants.toSet(), script.grantNone)
+        val connects = script.connects.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
         val requiresJs = if (script.requires.isNotEmpty() && context != null) {
             downloadRequires(script.requires, context)
@@ -225,7 +246,8 @@ object BrowserPluginHost {
         val bridgeScript = buildBridgeScript(grants)
         val css = script.css
         val cssWrapper = if (css.isNotBlank()) {
-            "(function(){var s=document.createElement('style');s.type='text/css';s.textContent=${gson.toJson(css)};(document.head||document.documentElement).appendChild(s);})();\n"
+            "(function(){var s=document.createElement('style');s.type='text/css';" +
+                "s.textContent=${gson.toJson(css)};(document.head||document.documentElement).appendChild(s);})();\n"
         } else ""
 
         if (script.resources.isNotEmpty() && context != null) {
@@ -247,6 +269,7 @@ object BrowserPluginHost {
             js = cssWrapper + wrapped,
             css = "",
             enabled = true,
+            connects = connects,
         )
     }
 
@@ -273,14 +296,19 @@ object BrowserPluginHost {
         )
     }
 
+    internal fun resolveEffectiveGrants(rawGrants: Set<String>, grantNone: Boolean): Set<String> {
+        val cleaned = rawGrants.map { GmApiBridge.normalizeGrantName(it) }.filter { it.isNotEmpty() }.toSet()
+        return when {
+            grantNone || (cleaned.size == 1 && "none" in cleaned) -> emptySet()
+            cleaned.isEmpty() -> GmApiBridge.DEFAULT_IMPLICIT_GRANTS
+            else -> cleaned - "none"
+        }
+    }
+
     private fun buildBridgeScript(grants: Set<String>): String {
         val sb = StringBuilder()
         sb.append("  if (window.top !== window) return;\n")
-        val safeGrants = grants.toMutableSet()
-        if (safeGrants.isEmpty()) {
-            safeGrants.addAll(setOf("GM_addStyle", "GM_setValue", "GM_getValue",
-                "GM_xmlhttpRequest", "GM_notification", "GM_setClipboard", "GM_info"))
-        }
+        val safeGrants = grants.toSet()
         sb.append("  var __gm_bridge = window['").append(GmApiBridge.JS_BRIDGE_NAME).append("'];\n")
         if ("GM_addStyle" in safeGrants) {
             sb.append("  function GM_addStyle(c){var s=document.createElement('style');s.type='text/css';s.textContent=c;(document.head||document.documentElement).appendChild(s);return s;}\n")
@@ -327,9 +355,32 @@ object BrowserPluginHost {
         return sb.toString()
     }
 
+    private fun readBoundedAssetBytes(body: ResponseBody?): ByteArray? {
+        val stream = body ?: return null
+        val declared = stream.contentLength()
+        if (declared > MAX_SCRIPT_ASSET_BYTES) {
+            throw IOException("Script asset exceeds limit: $declared")
+        }
+        stream.byteStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(STREAM_CHUNK_BYTES)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_SCRIPT_ASSET_BYTES) {
+                    throw IOException("Script asset exceeds $MAX_SCRIPT_ASSET_BYTES bytes")
+                }
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+
+    @Suppress("UnusedParameter")
     private fun downloadRequires(urls: List<String>, context: Context): String {
         val sb = StringBuilder()
-        val http = OctoHttp.shared
         val uncached = mutableListOf<String>()
         for (url in urls) {
             val cached = scriptCache[url]
@@ -339,17 +390,17 @@ object BrowserPluginHost {
                 uncached.add(url)
             }
         }
-        // 未缓存的 @require 脚本放到后台线程下载,避免主线程同步 HTTP 导致 ANR。
-        // 下载完成后写入缓存,下次构建脚本时即可命中缓存直接拼入。
+        // 未缓存的 @require 脚本放到后台线程下载,经 SsrfSafeHttp + SsrfSafeDns + 10MiB 上限保护。
         if (uncached.isNotEmpty()) {
             Thread {
                 for (url in uncached) {
                     if (scriptCache.containsKey(url)) continue
                     runCatching {
                         val req = Request.Builder().url(url).build()
-                        http.newCall(req).execute().use { resp ->
+                        SsrfSafeHttp.execute(ssrfSafeHttp, req).use { resp ->
                             if (resp.isSuccessful) {
-                                val content = resp.body?.string().orEmpty()
+                                val bytes = readBoundedAssetBytes(resp.body)
+                                val content = bytes?.toString(Charsets.UTF_8).orEmpty()
                                 if (content.isNotBlank()) {
                                     scriptCache[url] = content
                                 }
@@ -363,15 +414,14 @@ object BrowserPluginHost {
     }
 
     private fun cacheResources(resources: Map<String, String>, context: Context) {
-        val http = OctoHttp.shared
-        // @resource 下载放到后台线程,避免主线程同步 HTTP 导致 ANR。
+        // @resource 下载放到后台线程,经 SsrfSafeHttp + SsrfSafeDns + 10MiB 上限保护。
         Thread {
             for ((name, url) in resources) {
                 runCatching {
                     val req = Request.Builder().url(url).build()
-                    http.newCall(req).execute().use { resp ->
+                    SsrfSafeHttp.execute(ssrfSafeHttp, req).use { resp ->
                         if (resp.isSuccessful) {
-                            val bytes = resp.body?.bytes() ?: return@use
+                            val bytes = readBoundedAssetBytes(resp.body) ?: return@use
                             val gmBridge = GmApiBridge(context)
                             gmBridge.cacheResource(name, bytes)
                         }
@@ -416,6 +466,31 @@ object BrowserPluginHost {
         val value = url?.takeIf { it.isNotBlank() }
         val host = value?.let { hostOf(it) }
         return value != null && host != null && scripts.any { it.matches(value, host) }
+    }
+
+    /** 汇总当前 URL 命中的用户脚本所声明的 @grant API 集合，供 GmApiBridge 逐方法门控。 */
+    fun grantedApisForUrl(url: String?): Set<String> {
+        val value = url?.takeIf { it.isNotBlank() }
+        val host = value?.let { hostOf(it) }
+        return if (value == null || host == null) {
+            emptySet()
+        } else {
+            scripts.filter { it.matches(value, host) }.flatMapTo(linkedSetOf()) { it.grants }
+        }
+    }
+
+    /** 汇总当前 URL 命中的用户脚本声明的 @connect 主机白名单（空集合代表未限制特定域名，仍受 SSRF 守卫约束）。 */
+    @Suppress("ReturnCount")
+    fun connectWhitelistForUrl(url: String?): Set<String> {
+        val value = url?.takeIf { it.isNotBlank() } ?: return emptySet()
+        val host = hostOf(value)?.lowercase() ?: return emptySet()
+        val matched = scripts.filter { it.matches(value, host) }
+        if (matched.isEmpty()) return emptySet()
+        val targetScripts = matched.filter { "GM_xmlhttpRequest" in it.grants }.ifEmpty { matched }
+        if (targetScripts.any { it.connects.isEmpty() || "*" in it.connects }) return emptySet()
+        return targetScripts.flatMapTo(linkedSetOf()) { entry ->
+            entry.connects.map { c -> if (c.equals("self", ignoreCase = true)) host else c }
+        }
     }
 
     /**

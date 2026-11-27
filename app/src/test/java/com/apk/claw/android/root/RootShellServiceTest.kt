@@ -93,6 +93,10 @@ class RootShellServiceTest {
         assertTrue(isAllowed("screencap -p /sdcard/shot.png"))
         assertFalse(isAllowed("screencap -p /data/system/shot.png"))
         assertFalse(isAllowed("screencap -p /sdcard/../data/shot.png"))
+        assertFalse(isAllowed("screencap -p data/data/com.example/shot.png"))
+        assertFalse(isAllowed("screencap -p data/user/0/com.example/shot.png"))
+        assertFalse(isAllowed("screencap -p data/user_de/0/com.example/shot.png"))
+        assertFalse(isAllowed("screencap -p ./shot.png"))
     }
 
     @Test

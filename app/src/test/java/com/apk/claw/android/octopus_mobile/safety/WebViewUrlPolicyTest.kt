@@ -90,6 +90,27 @@ class WebViewUrlPolicyTest {
         assertFalse(WebViewUrlPolicy.fileNavigation(null, roots).allow)
         // 空前缀列表不得放行任何 file 页面（fail-closed）。
         assertFalse(WebViewUrlPolicy.fileNavigation("file:///android_asset/plugins/a.html", emptyList()).allow)
+        // 阻止 ..、%2e%2e、%2f、%5c、双重编码与反斜杠穿越，并强制沙箱前缀带尾斜杠边界。
+        for (traversal in listOf(
+            "file:///android_asset/plugins/demo/../secret.html",
+            "file:///android_asset/plugins/demo/%2e%2e/secret.html",
+            "file:///android_asset/plugins/demo/%252e%252e/secret.html",
+            "file:///android_asset/plugins/demo/..%2fsecret.html",
+            "file:///android_asset/plugins/demo/..%5csecret.html",
+            "file:///android_asset/plugins/demo\\..\\secret.html",
+        )) {
+            assertFalse("应拦截路径穿越：$traversal", WebViewUrlPolicy.fileNavigation(traversal, roots).allow)
+        }
+        val unslashedRoot = listOf("file:///android_asset/plugins")
+        assertFalse(
+            WebViewUrlPolicy.fileNavigation("file:///android_asset/plugins_evil/index.html", unslashedRoot).allow,
+        )
+        assertTrue(
+            WebViewUrlPolicy.fileNavigation(
+                "file:///android_asset/plugins/demo/index.html?v=1#top",
+                unslashedRoot,
+            ).allow,
+        )
     }
 
     @Test

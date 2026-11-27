@@ -18,6 +18,7 @@ object AccountConfig {
     private const val KEY_MODEL_SOURCE = "ACCOUNT_MODEL_SOURCE"
     private const val KEY_MODEL_TIER = "ACCOUNT_MODEL_TIER"
     private const val KEY_ECHO_UNIVERSE_BASE_URL = "ECHO_UNIVERSE_BASE_URL"
+    private const val KEY_ECHO_UNIVERSE_BASE_URL_REMOTE = "ECHO_UNIVERSE_BASE_URL_REMOTE"
     private const val KEY_OCTOPUS_RUNTIME_BASE_URL = "OCTOPUS_RUNTIME_BASE_URL"
 
     /** 用户可见的对话档位(不暴露底层模型名)。fast=极速/flash=标准/premium=高级。 */
@@ -79,12 +80,23 @@ object AccountConfig {
     /** OpenAI-compatible base of the relay (where the shared MiMo key lives). */
     fun platformLlmBaseUrl(): String = baseUrl.trimEnd('/') + "/v1"
 
-    /** ECHO Universe Engine backend. Emulator default points to the host machine. */
+    const val DEFAULT_ECHO_UNIVERSE_BASE_URL = "http://10.0.2.2:8010"
+
+    /** ECHO Universe Engine backend. Manual override → remote /config cache → emulator default. */
     var echoUniverseBaseUrl: String
-        get() = KVUtils.getString(KEY_ECHO_UNIVERSE_BASE_URL, "http://10.0.2.2:8010")
+        get() {
+            val manual = KVUtils.getString(KEY_ECHO_UNIVERSE_BASE_URL, "")
+            val remote = KVUtils.getString(KEY_ECHO_UNIVERSE_BASE_URL_REMOTE, "")
+            return manual.ifBlank { remote }.ifBlank { DEFAULT_ECHO_UNIVERSE_BASE_URL }
+        }
         set(v) {
             KVUtils.putString(KEY_ECHO_UNIVERSE_BASE_URL, v.trim())
         }
+
+    /** 由 /config 下发并缓存（服务端集中控制 ECHO 宇宙引擎域名）。 */
+    fun setRemoteEchoUniverseBaseUrl(url: String) {
+        if (url.isNotBlank()) KVUtils.putString(KEY_ECHO_UNIVERSE_BASE_URL_REMOTE, url.trim())
+    }
 
     /** Mother runtime HTTP API. Used by ECHO Ghost chat via /v1/chat/completions. */
     var octopusRuntimeBaseUrl: String

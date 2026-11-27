@@ -746,6 +746,18 @@ def init_db() -> None:
                 c.execute(f"ALTER TABLE orders ADD COLUMN {_col}")
             except sqlite3.OperationalError:
                 pass  # 列已存在
+        for _tbl in ("sms_codes", "email_codes", "remote_pair_codes"):
+            try:
+                c.execute(f"ALTER TABLE {_tbl} ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+        try:
+            c.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email "
+                "ON users(email) WHERE email IS NOT NULL AND email != ''"
+            )
+        except sqlite3.DatabaseError:
+            pass
         c.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_invite "
             "ON users(invite_code) WHERE invite_code IS NOT NULL"
@@ -909,7 +921,7 @@ def init_db() -> None:
                 )
             except sqlite3.OperationalError:
                 pass  # 表/列尚未建时跳过(正常不会到这:上面 CREATE TABLE IF NOT EXISTS 已建)
-        # ── FTS5 全文搜索(广场帖子):中文用 unicode61 分词,自动同步触发器 ──
+        # ── FTS5 全文搜索(广场帖子):中文用 unicode61 分词,自动同步触发器(仅索引 approved 帖) ──
         try:
             cur = c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='square_posts_fts'")
             if not cur.fetchone():
@@ -923,21 +935,31 @@ def init_db() -> None:
                     "INSERT INTO square_posts_fts(rowid, id, title, content, tag) "
                     "SELECT rowid, id, title, COALESCE(content,''), COALESCE(tag,'') FROM square_posts WHERE status='approved'"
                 )
+            else:
                 c.execute(
-                    "CREATE TRIGGER IF NOT EXISTS square_posts_fts_ai AFTER INSERT ON square_posts BEGIN "
-                    "INSERT INTO square_posts_fts(rowid, id, title, content, tag) "
-                    "VALUES (new.rowid, new.id, new.title, COALESCE(new.content,''), COALESCE(new.tag,'')); END"
+                    "DELETE FROM square_posts_fts WHERE id IN ("
+                    "SELECT id FROM square_posts WHERE status != 'approved')"
                 )
-                c.execute(
-                    "CREATE TRIGGER IF NOT EXISTS square_posts_fts_ad AFTER DELETE ON square_posts BEGIN "
-                    "DELETE FROM square_posts_fts WHERE rowid=old.rowid; END"
-                )
-                c.execute(
-                    "CREATE TRIGGER IF NOT EXISTS square_posts_fts_au AFTER UPDATE ON square_posts BEGIN "
-                    "DELETE FROM square_posts_fts WHERE rowid=old.rowid; "
-                    "INSERT INTO square_posts_fts(rowid, id, title, content, tag) "
-                    "VALUES (new.rowid, new.id, new.title, COALESCE(new.content,''), COALESCE(new.tag,'')); END"
-                )
+            c.execute("DROP TRIGGER IF EXISTS square_posts_fts_ai")
+            c.execute("DROP TRIGGER IF EXISTS square_posts_fts_ad")
+            c.execute("DROP TRIGGER IF EXISTS square_posts_fts_au")
+            c.execute(
+                "CREATE TRIGGER square_posts_fts_ai AFTER INSERT ON square_posts "
+                "WHEN new.status = 'approved' BEGIN "
+                "INSERT INTO square_posts_fts(rowid, id, title, content, tag) "
+                "VALUES (new.rowid, new.id, new.title, COALESCE(new.content,''), COALESCE(new.tag,'')); END"
+            )
+            c.execute(
+                "CREATE TRIGGER square_posts_fts_ad AFTER DELETE ON square_posts BEGIN "
+                "DELETE FROM square_posts_fts WHERE rowid=old.rowid; END"
+            )
+            c.execute(
+                "CREATE TRIGGER square_posts_fts_au AFTER UPDATE ON square_posts BEGIN "
+                "DELETE FROM square_posts_fts WHERE rowid=old.rowid; "
+                "INSERT INTO square_posts_fts(rowid, id, title, content, tag) "
+                "SELECT new.rowid, new.id, new.title, COALESCE(new.content,''), COALESCE(new.tag,'') "
+                "WHERE new.status = 'approved'; END"
+            )
         except sqlite3.OperationalError:
             pass  # SQLite 未编译 FTS5 时降级到 LIKE
         # 浏览器跨设备云同步:每台设备每个 data_type 一行(upsert),按 updated_at 最新获胜。
@@ -959,11 +981,14 @@ def init_db() -> None:
 
 def _fts_search_post_ids(c: sqlite3.Connection, q: str) -> list[str] | None:
     try:
-        fts_q = " ".join(f'"{tok}"' for tok in re.split(r"\s+", q) if tok)
+        fts_q = " ".join('"' + tok.replace('"', '""') + '"' for tok in re.split(r"\s+", q) if tok)
         if not fts_q:
             return None
         rows = c.execute(
-            "SELECT id FROM square_posts_fts WHERE square_posts_fts MATCH ? ORDER BY rank LIMIT 200",
+            "SELECT f.id FROM square_posts_fts f "
+            "INNER JOIN square_posts p ON p.id = f.id "
+            "WHERE square_posts_fts MATCH ? AND p.status = 'approved' "
+            "ORDER BY f.rank LIMIT 200",
             (fts_q,),
         ).fetchall()
         return [r["id"] for r in rows]
@@ -1117,6 +1142,8 @@ def _record_credit_txn(
 
 def _grant_free(c: sqlite3.Connection, user_id: str, want: int, source: str = "", detail: str = "", ref_id: str = "") -> int:
     """发放免费积分,受每账号累计上限 FREE_CAP 约束。返回实际发放数。"""
+    if not c.in_transaction:
+        c.execute("BEGIN IMMEDIATE")
     row = c.execute("SELECT free_granted FROM users WHERE user_id = ?", (user_id,)).fetchone()
     used = int((row["free_granted"] if row else 0) or 0)
     grant = max(0, min(want, FREE_CAP - used))
@@ -1296,6 +1323,7 @@ def _reserve_credits(user_id: str, hold: int, source: str = "usage_hold", ref_id
     if hold <= 0:
         return True
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         cur = c.execute(
             "UPDATE users SET credits = credits - ? WHERE user_id = ? AND credits >= ?",
             (hold, user_id, hold),
@@ -1319,6 +1347,7 @@ def _reconcile_usage(user_id: str, model: str, tin: int, tout: int, mult: float,
         actual = max(0, raw_actual - free_credits_used) if not free else 0
         refund = hold - actual
         with closing(db()) as c:
+            c.execute("BEGIN IMMEDIATE")
             if refund:
                 c.execute("UPDATE users SET credits = MAX(0, credits + ?) WHERE user_id = ?", (refund, user_id))
                 _record_credit_txn(c, user_id, refund, source="usage_refund",
@@ -1341,6 +1370,7 @@ def _reconcile_usage(user_id: str, model: str, tin: int, tout: int, mult: float,
     remaining -= daily_used
     paid_used = min(int(reserved.get("paid", 0)), remaining)
     with closing(db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         gift_refund = int(reserved.get("gift", 0)) - gift_used
         daily_refund = int(reserved.get("daily", 0)) - daily_used
         paid_refund = int(reserved.get("paid", 0)) - paid_used

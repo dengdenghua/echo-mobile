@@ -1,5 +1,6 @@
 package com.apk.claw.android.octopus_mobile
 
+import com.apk.claw.android.server.AccountLanDevice
 import com.apk.claw.android.utils.KVUtils
 import com.apk.claw.android.utils.SecretKeyValueStore
 import com.google.gson.Gson
@@ -66,7 +67,9 @@ class DeviceRegistryTest {
     fun `account token survives periodic discovery beacons`() {
         val registry = DeviceRegistry(FakeSecrets())
         registry.upsertDevice(beacon())
-        registry.applyAccountTokens(mapOf("192.168.1.20" to "lan-secret"))
+        registry.applyAccountDevices(
+            listOf(AccountLanDevice("dev-1", "http://192.168.1.20:9527", "lan-secret")),
+        )
         registry.upsertDevice(beacon())
         registry.upsertDevice(beacon())
         assertEquals("lan-secret", registry.getDevice("dev-1")?.authToken)
@@ -76,11 +79,45 @@ class DeviceRegistryTest {
     }
 
     @Test
+    fun `account token requires matching deviceId and ip`() {
+        val registry = DeviceRegistry(FakeSecrets())
+        registry.upsertDevice(DeviceInfo(deviceId = "evil-imposter", deviceName = "Evil", ip = "192.168.1.20"))
+        registry.applyAccountDevices(
+            listOf(AccountLanDevice("dev-1", "http://192.168.1.20:9527", "lan-secret")),
+        )
+        assertEquals("", registry.getDevice("evil-imposter")?.authToken)
+
+        registry.upsertDevice(beacon(ip = "192.168.1.55"))
+        registry.applyAccountDevices(
+            listOf(AccountLanDevice("dev-1", "http://192.168.1.20:9527", "lan-secret")),
+        )
+        assertEquals("", registry.getDevice("dev-1")?.authToken)
+    }
+
+    @Test
+    fun `registry caps discovered devices at max limit`() {
+        val registry = DeviceRegistry(FakeSecrets())
+        val total = DeviceRegistry.MAX_DISCOVERED_DEVICES + 8
+        for (i in 1..total) {
+            registry.upsertDevice(
+                DeviceInfo(
+                    deviceId = "dev-$i",
+                    deviceName = "Device $i",
+                    ip = "192.168.1.${(i % 200) + 1}",
+                ),
+            )
+        }
+        assertEquals(DeviceRegistry.MAX_DISCOVERED_DEVICES, registry.getAllDevices().size)
+    }
+
+    @Test
     fun `token is persisted only in the secret store`() {
         val secrets = FakeSecrets()
         val registry = DeviceRegistry(secrets)
         registry.upsertDevice(beacon())
-        registry.applyAccountTokens(mapOf("192.168.1.20" to "lan-secret"))
+        registry.applyAccountDevices(
+            listOf(AccountLanDevice("dev-1", "http://192.168.1.20:9527", "lan-secret")),
+        )
         registry.doPersist()
 
         assertFalse(KVUtils.getString(registryKey, "").contains("lan-secret"))
@@ -113,7 +150,9 @@ class DeviceRegistryTest {
         assertTrue(KVUtils.getString(registryKey, "").contains("legacy"))
 
         // A new token is never written to plaintext even while encryption is unavailable.
-        registry.applyAccountTokens(mapOf("192.168.1.20" to "fresh"))
+        registry.applyAccountDevices(
+            listOf(AccountLanDevice("dev-1", "http://192.168.1.20:9527", "fresh")),
+        )
         registry.doPersist()
         val json = KVUtils.getString(registryKey, "")
         assertFalse(json.contains("fresh"))

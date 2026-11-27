@@ -45,4 +45,18 @@ class AccountConfigTest {
         AccountConfig.setRemoteSquareBaseUrl("   ")
         assertEquals(AccountConfig.DEFAULT_SQUARE_BASE_URL, AccountConfig.squareBaseUrl)
     }
+
+    @Test
+    fun `universe base url keeps emulator default and supports remote and manual overrides`() {
+        assertEquals("http://10.0.2.2:8010", AccountConfig.echoUniverseBaseUrl)
+
+        AccountConfig.setRemoteEchoUniverseBaseUrl(" https://universe.echo-age.com ")
+        assertEquals("https://universe.echo-age.com", AccountConfig.echoUniverseBaseUrl)
+
+        AccountConfig.echoUniverseBaseUrl = "https://custom-universe.example"
+        assertEquals("https://custom-universe.example", AccountConfig.echoUniverseBaseUrl)
+
+        AccountConfig.echoUniverseBaseUrl = ""
+        assertEquals("https://universe.echo-age.com", AccountConfig.echoUniverseBaseUrl)
+    }
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -16,6 +17,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 router = APIRouter()
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+OTP_MAX_FAILED_ATTEMPTS = 5
 
 BROWSER_SYNC_MAX_PAYLOAD = 256 * 1024
 BROWSER_SYNC_HISTORY_LIMIT = 500
@@ -78,22 +81,30 @@ def send_email(email: str, code: str) -> None:
 
 
 @router.post("/auth/sms/send")
-def sms_send(body: dict[str, Any]) -> dict[str, Any]:
+def sms_send(body: dict[str, Any], request: Request) -> dict[str, Any]:
     m = _core()
     if m.SMS_PROVIDER == "mock":
         raise HTTPException(status_code=403, detail="短信登录未开放")
     mobile = str(body.get("mobile", "")).strip()
     if len(mobile) != 11 or not mobile.isdigit():
         raise HTTPException(status_code=400, detail="invalid mobile")
+    m.rate_limit(f"sms_send:{mobile}", 1, 60)
+    m.rate_limit(f"sms_send_ip:{m.client_ip(request)}", 10, 3600)
     code = m.SMS_MOCK_CODE if m.SMS_PROVIDER == "mock" else f"{secrets.randbelow(1000000):06d}"
     with closing(m.db()) as c:
         c.execute(
-            "INSERT INTO sms_codes(mobile, code, expire_at) VALUES(?,?,?) "
-            "ON CONFLICT(mobile) DO UPDATE SET code=excluded.code, expire_at=excluded.expire_at",
+            "INSERT INTO sms_codes(mobile, code, expire_at, failed_attempts) VALUES(?,?,?,0) "
+            "ON CONFLICT(mobile) DO UPDATE SET code=excluded.code, expire_at=excluded.expire_at, failed_attempts=0",
             (mobile, code, m.now_ms() + 300_000),
         )
         c.commit()
-    m.send_sms(mobile, code)
+    try:
+        m.send_sms(mobile, code)
+    except Exception:
+        with closing(m.db()) as c:
+            c.execute("DELETE FROM sms_codes WHERE mobile = ?", (mobile,))
+            c.commit()
+        raise
     out = {"ok": True, "ttlSeconds": 300}
     if m.SMS_PROVIDER == "mock":
         out["devCode"] = code
@@ -101,19 +112,30 @@ def sms_send(body: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.post("/auth/sms/login")
-def sms_login(body: dict[str, Any]) -> dict[str, Any]:
+def sms_login(body: dict[str, Any], request: Request) -> dict[str, Any]:
     m = _core()
     if m.SMS_PROVIDER == "mock":
         raise HTTPException(status_code=403, detail="短信登录未开放")
     mobile = str(body.get("mobile", "")).strip()
     code = str(body.get("code", "")).strip()
+    m.rate_limit(f"sms_login:{mobile}", 10, 600)
+    m.rate_limit(f"sms_login_ip:{m.client_ip(request)}", 30, 600)
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         rec = c.execute("SELECT * FROM sms_codes WHERE mobile = ?", (mobile,)).fetchone()
-        ok = rec is not None and rec["code"] == code and rec["expire_at"] >= m.now_ms()
+        ok = rec is not None and hmac.compare_digest(str(rec["code"]), code) and rec["expire_at"] >= m.now_ms()
         if not ok:
+            if rec is not None:
+                attempts = int(rec["failed_attempts"] or 0) + 1
+                if attempts >= OTP_MAX_FAILED_ATTEMPTS:
+                    c.execute("DELETE FROM sms_codes WHERE mobile = ?", (mobile,))
+                else:
+                    c.execute("UPDATE sms_codes SET failed_attempts = ? WHERE mobile = ?", (attempts, mobile))
+            c.commit()
             raise HTTPException(status_code=400, detail="验证码错误或已过期")
         user = c.execute("SELECT * FROM users WHERE mobile = ?", (mobile,)).fetchone()
         if user is not None and user["banned"]:
+            c.rollback()
             raise HTTPException(status_code=403, detail="账号已被封禁")
         is_new = user is None
         tv = 0 if is_new else int(user["token_version"] or 0)
@@ -151,8 +173,8 @@ def email_send(body: dict[str, Any], request: Request) -> dict[str, Any]:
     code = m.EMAIL_MOCK_CODE if m.EMAIL_PROVIDER == "mock" else f"{secrets.randbelow(1000000):06d}"
     with closing(m.db()) as c:
         c.execute(
-            "INSERT INTO email_codes(email, code, expire_at) VALUES(?,?,?) "
-            "ON CONFLICT(email) DO UPDATE SET code=excluded.code, expire_at=excluded.expire_at",
+            "INSERT INTO email_codes(email, code, expire_at, failed_attempts) VALUES(?,?,?,0) "
+            "ON CONFLICT(email) DO UPDATE SET code=excluded.code, expire_at=excluded.expire_at, failed_attempts=0",
             (email, code, m.now_ms() + 300_000),
         )
         c.commit()
@@ -184,12 +206,21 @@ def email_login(body: dict[str, Any], request: Request) -> dict[str, Any]:
     m.rate_limit(f"email_login:{email}", 10, 600)
     m.rate_limit(f"email_login_ip:{m.client_ip(request)}", 30, 600)
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         rec = c.execute("SELECT * FROM email_codes WHERE email = ?", (email,)).fetchone()
-        ok = rec is not None and rec["code"] == code and rec["expire_at"] >= m.now_ms()
+        ok = rec is not None and hmac.compare_digest(str(rec["code"]), code) and rec["expire_at"] >= m.now_ms()
         if not ok:
+            if rec is not None:
+                attempts = int(rec["failed_attempts"] or 0) + 1
+                if attempts >= OTP_MAX_FAILED_ATTEMPTS:
+                    c.execute("DELETE FROM email_codes WHERE email = ?", (email,))
+                else:
+                    c.execute("UPDATE email_codes SET failed_attempts = ? WHERE email = ?", (attempts, email))
+            c.commit()
             raise HTTPException(status_code=400, detail="验证码错误或已过期")
         user = c.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
         if user is not None and user["banned"]:
+            c.rollback()
             raise HTTPException(status_code=403, detail="账号已被封禁")
         is_new = user is None
         tv = 0 if is_new else int(user["token_version"] or 0)
@@ -260,6 +291,7 @@ def daily_claim(u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
     today = time.strftime("%Y-%m-%d", time.gmtime())
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         guard = c.execute(
             "UPDATE users SET last_claim_day = ? WHERE user_id = ? AND last_claim_day <> ?",
             (today, u["user_id"], today),
@@ -369,17 +401,22 @@ def account_usage(
 @router.post("/device/register")
 def device_register(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
-    device_id = str(body.get("deviceId", "")).strip() or ("d_" + secrets.token_hex(8))
-    device_name = str(body.get("deviceName", "")).strip()[:64] or "Octopus Mobile"
+    raw_device_id = str(body.get("deviceId", "")).strip()
+    if raw_device_id and not _DEVICE_ID_RE.fullmatch(raw_device_id):
+        raise HTTPException(status_code=400, detail="deviceId 格式非法")
+    device_id = raw_device_id or ("d_" + secrets.token_hex(8))
+    device_name = str(body.get("deviceName") or body.get("name") or "").strip()[:64] or "Octopus Mobile"
     push_token = str(body.get("pushToken", "")).strip()[:512]
-    os_version = str(body.get("osVersion", "")).strip()[:32]
-    app_version = str(body.get("appVersion", "")).strip()[:32]
-    device_model = str(body.get("deviceModel", "")).strip()[:64]
+    os_version = str(body.get("osVersion") or body.get("os_version") or "").strip()[:32]
+    app_version = str(body.get("appVersion") or body.get("app_version") or "").strip()[:32]
+    device_model = str(body.get("deviceModel") or body.get("model") or "").strip()[:64]
     secret = "dt_" + secrets.token_urlsafe(32)
     ts = m.now_ms()
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         existing = c.execute("SELECT user_id FROM remote_devices WHERE device_id = ?", (device_id,)).fetchone()
         if existing and existing["user_id"] != u["user_id"]:
+            c.rollback()
             raise HTTPException(status_code=409, detail="该设备已绑定到其他账号,无法夺取所有权")
         c.execute(
             "INSERT INTO remote_devices(device_id, user_id, device_name, token_hash, created_at, last_seen, "
@@ -697,18 +734,23 @@ def invite_redeem(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) ->
     if not code:
         raise HTTPException(status_code=400, detail="请输入邀请码")
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         if m._user(c, u["user_id"])["invited_by"]:
+            c.rollback()
             raise HTTPException(status_code=400, detail="你已使用过邀请码")
         inviter = c.execute("SELECT * FROM users WHERE invite_code = ?", (code,)).fetchone()
         if inviter is None:
+            c.rollback()
             raise HTTPException(status_code=400, detail="邀请码无效")
         if inviter["user_id"] == u["user_id"]:
+            c.rollback()
             raise HTTPException(status_code=400, detail="不能使用自己的邀请码")
         upd = c.execute(
             "UPDATE users SET invited_by = ? WHERE user_id = ? AND invited_by IS NULL",
             (inviter["user_id"], u["user_id"]),
         )
         if upd.rowcount == 0:
+            c.rollback()
             raise HTTPException(status_code=400, detail="你已使用过邀请码")
         got = m._grant_free(
             c, u["user_id"], m.REFERRAL_REDEEMER_BONUS, source="invite_redeemer",
@@ -727,4 +769,8 @@ def invite_redeem(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) ->
 def app_config(request: Request) -> dict[str, Any]:
     env = (os.environ.get("SQUARE_BASE_URL") or "").strip()
     square = env if env else "https://ai.echo-age.com"
-    return {"squareBaseUrl": square}
+    out: dict[str, Any] = {"squareBaseUrl": square}
+    universe = (os.environ.get("ECHO_UNIVERSE_BASE_URL") or "").strip()
+    if universe:
+        out["universeBaseUrl"] = universe
+    return out

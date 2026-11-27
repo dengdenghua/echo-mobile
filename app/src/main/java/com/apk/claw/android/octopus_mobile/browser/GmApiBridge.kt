@@ -15,14 +15,19 @@ import android.util.Log
 import android.webkit.JavascriptInterface
 import androidx.core.app.NotificationCompat
 import com.apk.claw.android.ClawApplication
+import com.apk.claw.android.octopus_mobile.safety.SsrfSafeDns
+import com.apk.claw.android.octopus_mobile.safety.UrlGuard
 import com.apk.claw.android.octopus_mobile.safety.WebViewUrlPolicy
 import com.apk.claw.android.utils.OctoHttp
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -34,6 +39,33 @@ class GmApiBridge(private val context: Context) {
         private const val PREFS_NAME = "octopus_userscript_store"
         private const val INTERFACE_NAME = "octopus_gm"
         private const val RESOURCES_DIR = "userscript_resources"
+        internal const val MAX_GM_RESPONSE_BYTES = 10 * 1024 * 1024
+        private const val GM_STREAM_CHUNK_BYTES = 8 * 1024
+
+        val DEFAULT_IMPLICIT_GRANTS: Set<String> = setOf(
+            "GM_addStyle",
+            "GM_setValue",
+            "GM_getValue",
+            "GM_xmlhttpRequest",
+            "GM_notification",
+            "GM_setClipboard",
+            "GM_info",
+        )
+
+        internal fun normalizeGrantName(raw: String): String = when (val trimmed = raw.trim()) {
+            "GM.xmlHttpRequest", "GM.xmlhttpRequest" -> "GM_xmlhttpRequest"
+            "GM.setValue" -> "GM_setValue"
+            "GM.getValue" -> "GM_getValue"
+            "GM.deleteValue" -> "GM_deleteValue"
+            "GM.listValues" -> "GM_listValues"
+            "GM.setClipboard" -> "GM_setClipboard"
+            "GM.notification" -> "GM_notification"
+            "GM.openInTab" -> "GM_openInTab"
+            "GM.getResourceUrl", "GM_getResourceUrl" -> "GM_getResourceURL"
+            "GM.getResourceText" -> "GM_getResourceText"
+            "GM.addStyle" -> "GM_addStyle"
+            else -> trimmed
+        }
 
         @Volatile
         private var channelCreated = false
@@ -54,7 +86,12 @@ class GmApiBridge(private val context: Context) {
     @Volatile
     private var injectedUrl: String? = null
 
+    /** 当前授权文档允许调用的 @grant API 集合（逐方法门控）。 */
+    @Volatile
+    private var grantedApis: Set<String> = emptySet()
+
     /** @connect 白名单(host)。为空时仅禁止访问内网/本机地址。 */
+    @Volatile
     private var connectWhitelist: Set<String> = emptySet()
 
     data class MenuCommand(
@@ -68,6 +105,7 @@ class GmApiBridge(private val context: Context) {
         this.webView = java.lang.ref.WeakReference(webView)
         this.currentUrl = url
         this.injectedUrl = null
+        this.grantedApis = emptySet()
         try {
             webView.addJavascriptInterface(this, INTERFACE_NAME)
         } catch (e: Exception) {
@@ -79,6 +117,8 @@ class GmApiBridge(private val context: Context) {
         webView = null
         menuCommands.clear()
         injectedUrl = null
+        grantedApis = emptySet()
+        connectWhitelist = emptySet()
         workerPool.shutdown()
     }
 
@@ -87,6 +127,8 @@ class GmApiBridge(private val context: Context) {
         val authorized = injectedUrl ?: return
         if (WebViewUrlPolicy.originOf(url) != WebViewUrlPolicy.originOf(authorized)) {
             injectedUrl = null
+            grantedApis = emptySet()
+            connectWhitelist = emptySet()
         }
     }
 
@@ -96,17 +138,34 @@ class GmApiBridge(private val context: Context) {
      * 这是 jsBridge 的唯一授权入口：没有调用过本方法的文档，
      * 所有 @JavascriptInterface 方法一律拒绝，避免任意站点直接访问裸接口。
      */
-    fun authorizeDocument(url: String) {
+    fun authorizeDocument(url: String, grants: Set<String> = DEFAULT_IMPLICIT_GRANTS) {
         injectedUrl = url
+        grantedApis = grants.map { normalizeGrantName(it) }.toSet()
     }
 
     /** 新 document 开始时撤销上一页授权（fail-closed）。 */
     fun clearDocumentAuthorization() {
         injectedUrl = null
+        grantedApis = emptySet()
+        connectWhitelist = emptySet()
     }
 
     private fun bridgeAccessAllowed(): Boolean =
         WebViewUrlPolicy.bridgeCallAllowed(currentUrl, injectedUrl)
+
+    @Suppress("ReturnCount")
+    internal fun apiCallAllowed(requiredGrant: String, method: String): Boolean {
+        if (!bridgeAccessAllowed()) {
+            denyBridgeCall(method)
+            return false
+        }
+        val normalized = normalizeGrantName(requiredGrant)
+        if (normalized !in grantedApis && "*" !in grantedApis) {
+            denyBridgeCall("$method:missing_grant:$normalized")
+            return false
+        }
+        return true
+    }
 
     private fun denyBridgeCall(method: String) {
         val origin = WebViewUrlPolicy.originOf(currentUrl) ?: currentUrl
@@ -332,10 +391,7 @@ class GmApiBridge(private val context: Context) {
 
     @JavascriptInterface
     fun setValue(key: String, valueJson: String) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("setValue")
-            return
-        }
+        if (!apiCallAllowed("GM_setValue", "setValue")) return
         try {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString("val_$currentUrl:$key", valueJson).apply()
@@ -344,10 +400,7 @@ class GmApiBridge(private val context: Context) {
 
     @JavascriptInterface
     fun getValue(key: String): String? {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("getValue")
-            return null
-        }
+        if (!apiCallAllowed("GM_getValue", "getValue")) return null
         return try {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString("val_$currentUrl:$key", null)
@@ -356,10 +409,7 @@ class GmApiBridge(private val context: Context) {
 
     @JavascriptInterface
     fun deleteValue(key: String) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("deleteValue")
-            return
-        }
+        if (!apiCallAllowed("GM_deleteValue", "deleteValue")) return
         try {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().remove("val_$currentUrl:$key").apply()
@@ -368,10 +418,7 @@ class GmApiBridge(private val context: Context) {
 
     @JavascriptInterface
     fun listValues(): String {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("listValues")
-            return "[]"
-        }
+        if (!apiCallAllowed("GM_listValues", "listValues")) return "[]"
         return try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val prefix = "val_$currentUrl:"
@@ -381,11 +428,9 @@ class GmApiBridge(private val context: Context) {
     }
 
     @JavascriptInterface
+    @Suppress("UnusedParameter")
     fun setClipboard(text: String, mimeType: String) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("setClipboard")
-            return
-        }
+        if (!apiCallAllowed("GM_setClipboard", "setClipboard")) return
         mainHandler.post {
             try {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -394,17 +439,15 @@ class GmApiBridge(private val context: Context) {
         }
     }
 
-    private fun isUrlAllowed(rawUrl: String): Boolean {
-        val host = try {
-            java.net.URI(rawUrl).host?.lowercase()
-        } catch (e: Exception) {
-            return false
-        }
+    @Suppress("ReturnCount")
+    internal fun isUrlAllowed(rawUrl: String): Boolean {
+        val host = runCatching { java.net.URI(rawUrl).host?.lowercase() }.getOrNull()
         if (host.isNullOrBlank()) return false
+        if (!UrlGuard.check(rawUrl).allow || isPrivateOrLocalhost(host)) return false
         if (connectWhitelist.isNotEmpty()) {
             return connectWhitelist.any { hostMatches(host, it.lowercase()) }
         }
-        return !isPrivateOrLocalhost(host)
+        return true
     }
 
     private fun hostMatches(host: String, pattern: String): Boolean {
@@ -428,12 +471,32 @@ class GmApiBridge(private val context: Context) {
         return addrs.any { addr -> isReservedInetAddress(addr) }
     }
 
+    private fun readBoundedResponseBytes(body: ResponseBody?): ByteArray {
+        val stream = body ?: return ByteArray(0)
+        val declared = stream.contentLength()
+        if (declared > MAX_GM_RESPONSE_BYTES) {
+            throw IOException("GM response exceeds limit: $declared")
+        }
+        stream.byteStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(GM_STREAM_CHUNK_BYTES)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_GM_RESPONSE_BYTES) {
+                    throw IOException("GM response exceeds $MAX_GM_RESPONSE_BYTES bytes")
+                }
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+
     @JavascriptInterface
     fun xmlhttpRequest(callbackId: String, cfgJson: String) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("xmlhttpRequest")
-            return
-        }
+        if (!apiCallAllowed("GM_xmlhttpRequest", "xmlhttpRequest")) return
         workerPool.execute {
             try {
                 val cfg = JSONObject(cfgJson)
@@ -470,6 +533,7 @@ class GmApiBridge(private val context: Context) {
                 }
 
                 val http = OctoHttp.shared.newBuilder()
+                    .dns(SsrfSafeDns)
                     .connectTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
                     .readTimeout(timeoutMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
                     .followRedirects(false)
@@ -489,7 +553,7 @@ class GmApiBridge(private val context: Context) {
                     },
                 ) ?: return@execute
                 finalResp.use { resp ->
-                    val bodyBytes = resp.body?.bytes() ?: ByteArray(0)
+                    val bodyBytes = readBoundedResponseBytes(resp.body)
                     val bodyText = if (responseType == "arraybuffer") {
                         Base64.encodeToString(bodyBytes, Base64.NO_WRAP)
                     } else {
@@ -517,20 +581,15 @@ class GmApiBridge(private val context: Context) {
     }
 
     @JavascriptInterface
+    @Suppress("UnusedParameter")
     fun abortXhr(callbackId: String) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("abortXhr")
-            return
-        }
+        if (!apiCallAllowed("GM_xmlhttpRequest", "abortXhr")) return
         // Best-effort: OkHttp cancels via tag/Call; simplified here.
     }
 
     @JavascriptInterface
     fun notification(callbackId: String, optsJson: String) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("notification")
-            return
-        }
+        if (!apiCallAllowed("GM_notification", "notification")) return
         mainHandler.post {
             try {
                 val opts = JSONObject(optsJson)
@@ -556,11 +615,9 @@ class GmApiBridge(private val context: Context) {
     }
 
     @JavascriptInterface
+    @Suppress("UnusedParameter")
     fun openInTab(url: String, active: Boolean) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("openInTab")
-            return
-        }
+        if (!apiCallAllowed("GM_openInTab", "openInTab")) return
         if (!WebViewUrlPolicy.navigation(url, allowBlank = false).allow) {
             denyBridgeCall("openInTab:bad_url")
             return
@@ -576,28 +633,19 @@ class GmApiBridge(private val context: Context) {
 
     @JavascriptInterface
     fun registerMenuCommand(id: String, name: String, accessKey: String?) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("registerMenuCommand")
-            return
-        }
+        if (!apiCallAllowed("GM_registerMenuCommand", "registerMenuCommand")) return
         menuCommands[id] = MenuCommand(id, name, accessKey, id)
     }
 
     @JavascriptInterface
     fun unregisterMenuCommand(id: String) {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("unregisterMenuCommand")
-            return
-        }
+        if (!apiCallAllowed("GM_unregisterMenuCommand", "unregisterMenuCommand")) return
         menuCommands.remove(id)
     }
 
     @JavascriptInterface
     fun getResourceText(name: String): String {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("getResourceText")
-            return ""
-        }
+        if (!apiCallAllowed("GM_getResourceText", "getResourceText")) return ""
         return try {
             val file = getResourceFile(name)
             if (file?.isFile == true) file.readText(Charsets.UTF_8) else ""
@@ -606,10 +654,7 @@ class GmApiBridge(private val context: Context) {
 
     @JavascriptInterface
     fun getResourceUrl(name: String): String {
-        if (!bridgeAccessAllowed()) {
-            denyBridgeCall("getResourceUrl")
-            return ""
-        }
+        if (!apiCallAllowed("GM_getResourceURL", "getResourceUrl")) return ""
         return try {
             val file = getResourceFile(name)
             if (file?.isFile == true) {

@@ -215,8 +215,11 @@ object RootShellService {
      * - cat/rm/uiautomator dump 必须且只能带一个 /sdcard/octopus_ui_dump_ 临时文件路径
      *   （防 `cat /sdcard/octopus_ui_dump_x /data/...`、`rm -f /sdcard/octopus_ui_dump_x /system/...`）；
      * - 其余命令中出现的任何绝对路径必须位于 /sdcard 下；
-     * - 一律禁止 `..` 路径穿越。
+     * - 任何含 `/` 的相对参数仅允许合法的 Android 组件名（如 `com.a/.Main`），阻断 `data/data/...`、
+     *   `data/user/...`、`./...` 等相对路径绕过；
+     * - 一律禁止 `..` 与 `~` 路径穿越。
      */
+    @Suppress("CyclomaticComplexMethod")
     private fun arePathArgumentsAllowed(tokens: List<String>): Boolean {
         val dumpFileArgs = when {
             tokens.take(2) == listOf("rm", "-f") -> tokens.drop(2)
@@ -225,9 +228,15 @@ object RootShellService {
             else -> null
         }
         return when {
-            tokens.any { it.contains("..") } -> false
+            tokens.any { it == "." || it.contains("..") || it.startsWith("./") || it.startsWith("~") } -> false
             dumpFileArgs != null -> dumpFileArgs.size == 1 && UI_DUMP_PATH_REGEX.matches(dumpFileArgs[0])
-            else -> tokens.filter { it.startsWith("/") }.all { SDCARD_PATH_REGEX.matches(it) }
+            else -> tokens.all { token ->
+                when {
+                    token.startsWith("/") -> SDCARD_PATH_REGEX.matches(token)
+                    token.contains("/") -> COMPONENT_NAME_REGEX.matches(token)
+                    else -> true
+                }
+            }
         }
     }
 
@@ -245,6 +254,7 @@ object RootShellService {
     private val SAFE_UNQUOTED_ARG_REGEX = Regex("""^[A-Za-z0-9_./:=,+@%-]+$""")
     private val SDCARD_PATH_REGEX = Regex("""^/sdcard/[A-Za-z0-9_.\-/]+$""")
     private val UI_DUMP_PATH_REGEX = Regex("""^/sdcard/octopus_ui_dump_[A-Za-z0-9_.\-]+$""")
+    private val COMPONENT_NAME_REGEX = Regex("""^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+/[A-Za-z0-9_.$]+$""")
 
     private fun isSafeFilenameChar(c: Char): Boolean =
         c.isLetterOrDigit() || c == '_' || c == '-' || c == '.'

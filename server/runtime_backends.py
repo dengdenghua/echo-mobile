@@ -31,35 +31,74 @@ class RateLimitBackend(Protocol):
 class InMemoryRateLimitBackend:
     """Thread-safe in-memory sliding-window rate limiter (single-worker default)."""
 
-    def __init__(self) -> None:
+    MAX_BUCKETS = 4096
+
+    def __init__(self, max_buckets: int = MAX_BUCKETS) -> None:
         self._lock = threading.Lock()
+        self._max_buckets = max(1, int(max_buckets))
         self.buckets: dict[str, list[float]] = {}
 
     def allow(self, key: str, limit: int, window_s: float) -> tuple[bool, int]:
         now = time.time()
         cutoff = now - window_s
         with self._lock:
-            q = self.buckets.setdefault(key, [])
-            drop = 0
-            for t in q:
-                if t >= cutoff:
-                    break
-                drop += 1
-            if drop:
-                del q[:drop]
+            q = self.buckets.pop(key, None)
+            if q is None:
+                q = []
+            else:
+                drop = 0
+                for t in q:
+                    if t >= cutoff:
+                        break
+                    drop += 1
+                if drop:
+                    del q[:drop]
             if len(q) >= limit:
+                self.buckets[key] = q
                 retry_after = int(window_s - (now - q[0])) + 1 if q else int(window_s)
                 return False, max(1, retry_after)
             q.append(now)
-            if len(self.buckets) > 2000:
-                stale = now - max(window_s, 3600)
-                for k in [k for k, v in self.buckets.items() if not v or v[-1] < stale]:
-                    self.buckets.pop(k, None)
+            self.buckets[key] = q
+            stale = now - max(window_s, 3600.0)
+            for _ in range(4):
+                if not self.buckets:
+                    break
+                oldest_key = next(iter(self.buckets))
+                if oldest_key == key:
+                    break
+                oldest_q = self.buckets[oldest_key]
+                if not oldest_q or oldest_q[-1] < stale:
+                    self.buckets.pop(oldest_key, None)
+                else:
+                    break
+            while len(self.buckets) > self._max_buckets:
+                oldest_key = next(iter(self.buckets))
+                self.buckets.pop(oldest_key, None)
             return True, 0
 
     def clear(self) -> None:
         with self._lock:
             self.buckets.clear()
+
+
+_REDIS_SLIDING_WINDOW_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local member = ARGV[5]
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+local current = redis.call('ZCARD', key)
+if current >= limit then
+    local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+    local oldest_score = oldest[2] and tonumber(oldest[2]) or now
+    return {0, tostring(oldest_score)}
+end
+redis.call('ZADD', key, now, member)
+redis.call('EXPIRE', key, ttl)
+return {1, '0'}
+"""
 
 
 class RedisRateLimitBackend:
@@ -77,6 +116,28 @@ class RedisRateLimitBackend:
         cutoff = now - window_s
         rkey = f"{self._prefix}{key}"
         member = f"{now}:{time.monotonic_ns()}"
+        ttl = max(1, int(window_s) + 5)
+        eval_fn = getattr(self._client, "eval", None)
+        if callable(eval_fn):
+            try:
+                res = eval_fn(
+                    _REDIS_SLIDING_WINDOW_LUA,
+                    1,
+                    rkey,
+                    str(now),
+                    str(cutoff),
+                    str(int(limit)),
+                    str(ttl),
+                    member,
+                )
+                if isinstance(res, (list, tuple)) and len(res) >= 2:
+                    if int(res[0]) == 1:
+                        return True, 0
+                    oldest_ts = float(res[1])
+                    retry_after = int(window_s - (now - oldest_ts)) + 1
+                    return False, max(1, retry_after)
+            except (AttributeError, NotImplementedError):
+                pass
         pipe = self._client.pipeline()
         pipe.zremrangebyscore(rkey, "-inf", cutoff)
         pipe.zcard(rkey)
@@ -90,7 +151,7 @@ class RedisRateLimitBackend:
             return False, max(1, retry_after)
         pipe = self._client.pipeline()
         pipe.zadd(rkey, {member: now})
-        pipe.expire(rkey, max(1, int(window_s) + 5))
+        pipe.expire(rkey, ttl)
         pipe.execute()
         return True, 0
 
@@ -134,16 +195,22 @@ class RemoteRelayHub:
         self._devices: dict[str, WebSocket] = {}
         self._consoles: dict[str, set[WebSocket]] = {}
         self._device_info: dict[str, dict[str, str]] = {}
-        self._http_pending: dict[str, "asyncio.Future[dict[str, Any]]"] = {}
+        self._http_pending: dict[str, tuple[str, "asyncio.Future[dict[str, Any]]"]] = {}
         self._pubsub_hook = pubsub_hook
 
     async def attach_device(self, device_id: str, ws: WebSocket) -> None:
+        to_close: WebSocket | None = None
         async with self._lock:
             old = self._devices.get(device_id)
             if old is not None and old is not ws:
-                await old.close(code=4001, reason="replaced")
+                to_close = old
             self._devices[device_id] = ws
             consoles = list(self._consoles.get(device_id, set()))
+        if to_close is not None:
+            try:
+                await to_close.close(code=4001, reason="replaced")
+            except Exception:
+                pass
         await self._broadcast(consoles, {"type": "device_status", "deviceId": device_id, "online": True})
 
     async def detach_device(self, device_id: str, ws: WebSocket) -> None:
@@ -216,16 +283,26 @@ class RemoteRelayHub:
         if self._pubsub_hook is not None:
             await self._pubsub_hook("consoles", device_id, message)
 
-    async def open_http_request(self, req_id: str) -> "asyncio.Future[dict[str, Any]]":
+    async def open_http_request(
+        self, req_id: str, device_id: str = ""
+    ) -> "asyncio.Future[dict[str, Any]]":
         fut: "asyncio.Future[dict[str, Any]]" = asyncio.get_running_loop().create_future()
         async with self._lock:
-            self._http_pending[req_id] = fut
+            self._http_pending[req_id] = (device_id, fut)
         return fut
 
-    async def resolve_http_response(self, req_id: str, payload: dict[str, Any]) -> bool:
+    async def resolve_http_response(
+        self, req_id: str, payload: dict[str, Any], device_id: str = ""
+    ) -> bool:
         async with self._lock:
-            fut = self._http_pending.pop(req_id, None)
-        if fut is None or fut.done():
+            entry = self._http_pending.get(req_id)
+            if entry is None:
+                return False
+            expected_device_id, fut = entry
+            if expected_device_id and expected_device_id != device_id:
+                return False
+            self._http_pending.pop(req_id, None)
+        if fut.done():
             return False
         fut.set_result(payload)
         return True

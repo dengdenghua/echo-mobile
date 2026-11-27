@@ -14,6 +14,8 @@ data class Userscript(
     val include: List<String> = emptyList(),
     val runAt: RunAt = RunAt.DOCUMENT_END,
     val grants: List<String> = emptyList(),
+    val connects: List<String> = emptyList(),
+    val grantNone: Boolean = false,
     val requires: List<String> = emptyList(),
     val resources: Map<String, String> = emptyMap(),
     val icon: String = "",
@@ -65,6 +67,8 @@ object UserscriptParser {
         val id = single("name").ifBlank { fallbackId }.let { slugify(it) }
         val name = single("name").ifBlank { fallbackId }
 
+        val rawGrants = multi("grant").map { it.trim() }.filter { it.isNotBlank() }
+
         return Userscript(
             id = id.ifBlank { fallbackId },
             name = name.ifBlank { "Unnamed Script" },
@@ -76,7 +80,9 @@ object UserscriptParser {
             exclude = multi("exclude"),
             include = multi("include"),
             runAt = Userscript.RunAt.parse(single("run-at")),
-            grants = multi("grant").filter { it.isNotBlank() && it != "none" },
+            grants = rawGrants.filter { it != "none" },
+            connects = multi("connect").map { it.trim() }.filter { it.isNotBlank() },
+            grantNone = rawGrants.any { it == "none" },
             requires = multi("require").filter { it.isNotBlank() },
             resources = parseResources(multi("resource")),
             icon = single("icon"),

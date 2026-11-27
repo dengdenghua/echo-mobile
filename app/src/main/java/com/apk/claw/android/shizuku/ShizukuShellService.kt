@@ -94,6 +94,8 @@ object ShizukuShellService {
     /** 命令参数中禁止出现的敏感路径模式 */
     private val FORBIDDEN_PATH_PATTERNS = listOf(
         "/data/data/",
+        "/data/user/",
+        "/data/user_de/",
         "/data/misc/",
         "/data/system/",
         "/system/",
@@ -154,6 +156,8 @@ object ShizukuShellService {
             unquoted.contains("&&") ||
             unquoted.contains("||") ||
             unquoted.contains("|") ||  // 单管道:防 input tap ... | nc evil.com
+            unquoted.contains("<") ||
+            unquoted.contains(">") ||
             unquoted.contains("`") ||
             unquoted.contains("$(") ||
             unquoted.contains("\${") ||  // 花括号变量扩展,不会出现在合法命令中

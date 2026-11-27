@@ -520,7 +520,10 @@ internal object RemoteConfig {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private data class AppConfigDto(val squareBaseUrl: String? = null)
+    private data class AppConfigDto(
+        val squareBaseUrl: String? = null,
+        val universeBaseUrl: String? = null,
+    )
 
     /** 拉一次远程配置；失败静默（保留上次缓存/默认）。 */
     suspend fun refresh() {
@@ -533,6 +536,7 @@ internal object RemoteConfig {
                     if (resp.isSuccessful) {
                         val cfg = gson.fromJson(resp.body?.string().orEmpty(), AppConfigDto::class.java)
                         cfg?.squareBaseUrl?.let { AccountConfig.setRemoteSquareBaseUrl(it) }
+                        cfg?.universeBaseUrl?.let { AccountConfig.setRemoteEchoUniverseBaseUrl(it) }
                     }
                 }
             }

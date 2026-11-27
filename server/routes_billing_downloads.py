@@ -130,8 +130,12 @@ def _settle(c: sqlite3.Connection, order: sqlite3.Row) -> int:
     )
     granted = paid
     if gift > 0:
-        c.execute("UPDATE users SET gift_credits = ?, gift_month = ? WHERE user_id = ?",
-                  (gift, m._this_month(), uid))
+        cur_month = m._this_month()
+        c.execute(
+            "UPDATE users SET gift_credits = CASE WHEN gift_month = ? THEN gift_credits + ? ELSE ? END, "
+            "gift_month = ? WHERE user_id = ?",
+            (cur_month, gift, gift, cur_month, uid),
+        )
     member_days = m.MEMBERSHIP_DAYS if g["kind"] == "membership" else int(g.get("memberDays", 0))
     if member_days > 0:
         cur = m._user(c, uid)
@@ -157,9 +161,8 @@ def billing_estimate(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep))
     mult = float(spec.get("multiplier", 1.0))
     req_max = body.get("maxTokens")
     max_out = min(req_max, m.MAX_OUTPUT_TOKENS) if isinstance(req_max, int) and req_max > 0 else m.MAX_OUTPUT_TOKENS
-    prompt_est = sum(
-        len(str(msg.get("content", ""))) for msg in (body.get("messages") or []) if isinstance(msg, dict)
-    ) // 4
+    from routes_llm_proxy import _estimate_prompt_tokens
+    prompt_est = _estimate_prompt_tokens(body)
     worst_credits = max(1, math.ceil((prompt_est + max_out) / 1000 * m.CREDITS_PER_1K_TOKENS * mult))
     with closing(m.db()) as c:
         free_avail = m._daily_free_available(c, u["user_id"])
@@ -194,12 +197,14 @@ def create_order(body: dict[str, Any], request: Request, u: sqlite3.Row = Depend
     order_no = "O" + secrets.token_hex(10)
     ts = m.now_ms()
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         cutoff = ts - m.PENDING_ORDER_WINDOW_MS
         pending = c.execute(
             "SELECT COUNT(*) n FROM orders WHERE user_id = ? AND status = 'PENDING' AND created_at >= ?",
             (u["user_id"], cutoff),
         ).fetchone()["n"]
         if pending >= m.PENDING_ORDER_LIMIT:
+            c.rollback()
             raise HTTPException(status_code=429, detail="未支付订单过多,请先完成或稍后再试")
         c.execute(
             "INSERT INTO orders(order_no, user_id, goods_id, amount_fen, currency, amount_minor, status, created_at) "
@@ -334,14 +339,19 @@ def subscription_renew(u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     ts = m.now_ms()
     ref = f"renew_{ts}"
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         if m.PAYMENT_PROVIDER == "mock":
             m._grant_free(c, uid, paid, source="sub_renew", detail=f"订阅续费 {g['title']}", ref_id=ref)
         else:
             c.execute("UPDATE users SET credits = credits + ? WHERE user_id = ?", (paid, uid))
             m._record_credit_txn(c, uid, paid, source="sub_renew", detail=f"订阅续费 {g['title']}", ref_id=ref)
         if gift > 0:
-            c.execute("UPDATE users SET gift_credits = ?, gift_month = ? WHERE user_id = ?",
-                      (gift, m._this_month(), uid))
+            cur_month = m._this_month()
+            c.execute(
+                "UPDATE users SET gift_credits = CASE WHEN gift_month = ? THEN gift_credits + ? ELSE ? END, "
+                "gift_month = ? WHERE user_id = ?",
+                (cur_month, gift, gift, cur_month, uid),
+            )
         cur = m._user(c, uid)
         base = max(cur["member_expire_at"], ts)
         cap = ts + m.MEMBER_MAX_DAYS * 24 * 3600 * 1000
@@ -351,12 +361,24 @@ def subscription_renew(u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     return {"ok": True, "goodsId": gid, "paidCredits": paid, "giftCredits": gift, "memberDays": m.MEMBERSHIP_DAYS}
 
 
+_file_sha256_cache: dict[str, tuple[int, int, str]] = {}
+
+
 def _file_sha256(path: str) -> str:
+    abs_path = os.path.abspath(path)
+    st = os.stat(abs_path)
+    cached = _file_sha256_cache.get(abs_path)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
     h = hashlib.sha256()
-    with open(path, "rb") as f:
+    with open(abs_path, "rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             h.update(chunk)
-    return h.hexdigest()
+    digest = h.hexdigest()
+    if len(_file_sha256_cache) >= 64:
+        _file_sha256_cache.pop(next(iter(_file_sha256_cache)), None)
+    _file_sha256_cache[abs_path] = (st.st_mtime_ns, st.st_size, digest)
+    return digest
 
 
 @router.get("/downloads/shizuku/latest")
@@ -374,10 +396,11 @@ def shizuku_latest(request: Request) -> dict[str, Any]:
     if not exists:
         info["detail"] = "Shizuku APK is not configured on this server"
         return info
+    st = os.stat(m.SHIZUKU_APK_PATH)
     info.update(
         {
             "downloadUrl": str(request.url_for("download_shizuku_apk")),
-            "sizeBytes": os.path.getsize(m.SHIZUKU_APK_PATH),
+            "sizeBytes": st.st_size,
             "sha256": _file_sha256(m.SHIZUKU_APK_PATH),
         }
     )

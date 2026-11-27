@@ -20,6 +20,7 @@ package com.apk.claw.android.octopus_mobile.safety
  *   即 @match 命中的站点。未命中站点拿不到桥；跨域 iframe 因同源策略读不到顶层文档注入的凭据，
  *   同样拿不到（详见该函数注释）。
  */
+@Suppress("TooManyFunctions")
 object WebViewUrlPolicy {
 
     /** 允许留空的占位页（引擎销毁时用它清屏）。 */
@@ -86,6 +87,11 @@ object WebViewUrlPolicy {
         }
     }
 
+    private const val MAX_DECODE_PASSES = 3
+    private const val PERCENT_ESCAPE_LEN = 3
+    private const val HEX_RADIX = 16
+    private val ENCODED_TRAVERSAL_PATTERN = Regex("%(?:2e|2f|5c|00)", RegexOption.IGNORE_CASE)
+
     /**
      * 本地页面（file://）裁决 —— 只放行落在调用方给定沙箱根内的路径。
      *
@@ -94,12 +100,72 @@ object WebViewUrlPolicy {
      */
     fun fileNavigation(url: String?, allowedPrefixes: Collection<String>): Decision {
         val u = url?.trim().orEmpty()
-        val inside = u.isNotEmpty() && allowedPrefixes.any { it.isNotEmpty() && u.startsWith(it) }
+        val inside = isAllowedLocalFileUrl(u, allowedPrefixes)
         return if (inside) {
             Decision(true, REASON_OK, u)
         } else {
             Decision(false, REASON_FILE_OUTSIDE_SANDBOX, u)
         }
+    }
+
+    @Suppress("ReturnCount")
+    private fun isAllowedLocalFileUrl(rawUrl: String, allowedPrefixes: Collection<String>): Boolean {
+        if (rawUrl.isEmpty() || schemeOf(rawUrl) != "file" || allowedPrefixes.isEmpty()) return false
+        val pathPart = rawUrl.substringBefore('#').substringBefore('?')
+        if (hasDisallowedFileChars(pathPart)) return false
+        val decoded = decodePercentStrict(pathPart) ?: return false
+        if (hasDisallowedFileChars(decoded) || hasDotDotSegment(decoded)) return false
+        return allowedPrefixes.any { rawPrefix ->
+            val prefix = normalizeFilePrefix(rawPrefix)
+            prefix != null && pathPart.startsWith(prefix) && decoded.startsWith(prefix)
+        }
+    }
+
+    private fun hasDisallowedFileChars(value: String): Boolean =
+        value.contains('\\') || value.contains('\u0000') || ENCODED_TRAVERSAL_PATTERN.containsMatchIn(value)
+
+    private fun hasDotDotSegment(fileUrl: String): Boolean {
+        val path = fileUrl.removePrefix("file://")
+        return path.contains("..") || path.split('/').any { it == "." || it == ".." }
+    }
+
+    private fun normalizeFilePrefix(rawPrefix: String): String? {
+        val trimmed = rawPrefix.trim()
+        if (trimmed.isEmpty() || schemeOf(trimmed) != "file") return null
+        return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
+    }
+
+    @Suppress("LoopWithTooManyJumpStatements", "ReturnCount")
+    private fun decodePercentStrict(input: String): String? {
+        var current = input
+        repeat(MAX_DECODE_PASSES) {
+            val next = decodePercentOnce(current) ?: return null
+            if (next == current) return current
+            if (hasDisallowedFileChars(next)) return null
+            current = next
+        }
+        return current
+    }
+
+    @Suppress("ReturnCount")
+    private fun decodePercentOnce(input: String): String? {
+        if (!input.contains('%')) return input
+        val out = java.io.ByteArrayOutputStream(input.length)
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (ch == '%') {
+                if (i + 2 >= input.length) return null
+                val byteVal = input.substring(i + 1, i + PERCENT_ESCAPE_LEN).toIntOrNull(HEX_RADIX) ?: return null
+                out.write(byteVal)
+                i += PERCENT_ESCAPE_LEN
+            } else {
+                val bytes = ch.toString().toByteArray(Charsets.UTF_8)
+                out.write(bytes, 0, bytes.size)
+                i += 1
+            }
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     /**

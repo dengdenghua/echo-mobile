@@ -95,19 +95,37 @@ def _notify(
     )
 
 
+_OPAQUE_UID_CACHE_MAX = 16384
+_opaque_uid_cache: dict[str, str] = {}
+
+
 def _opaque_uid(user_id: str) -> str:
     if not user_id:
         return ""
-    return hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:12]
+    opaque = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:12]
+    if len(_opaque_uid_cache) >= _OPAQUE_UID_CACHE_MAX:
+        _opaque_uid_cache.pop(next(iter(_opaque_uid_cache)), None)
+    _opaque_uid_cache[opaque] = user_id
+    return opaque
 
 
 def _from_opaque_uid(opaque: str) -> str:
     if not opaque:
         return ""
     with closing(_core().db()) as c:
+        cached_uid = _opaque_uid_cache.get(opaque)
+        if cached_uid:
+            if c.execute("SELECT 1 FROM users WHERE user_id=?", (cached_uid,)).fetchone() is not None:
+                return cached_uid
+            _opaque_uid_cache.pop(opaque, None)
         for r in c.execute("SELECT user_id FROM users").fetchall():
-            if _opaque_uid(r["user_id"]) == opaque:
-                return r["user_id"]
+            uid = r["user_id"]
+            h = hashlib.sha256(uid.encode("utf-8")).hexdigest()[:12]
+            if len(_opaque_uid_cache) >= _OPAQUE_UID_CACHE_MAX:
+                _opaque_uid_cache.pop(next(iter(_opaque_uid_cache)), None)
+            _opaque_uid_cache[h] = uid
+            if h == opaque:
+                return uid
     return ""
 
 
@@ -408,13 +426,31 @@ async def square_publish_post(body: dict[str, Any], u: sqlite3.Row = Depends(_ac
     post_id = f"post_{secrets.token_hex(8)}"
     now = m.now_ms()
     with closing(m.db()) as c:
-        if app_ref and app_kind == "mini-app":
-            aid = app_ref if "/" in app_ref else f"plugin/{app_ref}"
-            owner = c.execute("SELECT author_id FROM registry_assets WHERE id=?", (aid,)).fetchone()
-            if not owner:
-                raise HTTPException(400, "关联的应用不存在")
-            if owner["author_id"] != u["user_id"] and not _is_admin(u):
-                raise HTTPException(403, "只能关联自己发布的应用")
+        if app_ref:
+            candidates = [app_ref] if "/" in app_ref else (
+                [f"skill/{app_ref}", f"plugin/{app_ref}"] if app_kind == "skill" else [f"plugin/{app_ref}"]
+            )
+            placeholders = ",".join("?" for _ in candidates)
+            owner = c.execute(
+                f"SELECT author_id, status FROM registry_assets WHERE id IN ({placeholders})",
+                candidates,
+            ).fetchone()
+            if app_kind in ("mini-app", "skill"):
+                if not owner:
+                    raise HTTPException(400, "关联的应用不存在")
+                asset_author = (owner["author_id"] or "").strip()
+                is_system_asset = asset_author in ("", "system")
+                if not is_system_asset and asset_author != u["user_id"] and not _is_admin(u):
+                    raise HTTPException(403, "只能关联自己发布的应用")
+                if is_system_asset and not _is_admin(u):
+                    if owner["status"] != "approved":
+                        raise HTTPException(403, "关联的应用未通过审核")
+                    if price_credits > 0 or sub_price_credits > 0:
+                        raise HTTPException(403, "系统内置应用不支持设置付费或订阅")
+            elif owner is not None:
+                asset_author = (owner["author_id"] or "").strip()
+                if asset_author not in ("", "system") and asset_author != u["user_id"] and not _is_admin(u):
+                    raise HTTPException(403, "只能关联自己发布的应用")
         c.execute(
             """
             INSERT INTO square_posts(id, author_id, title, content, cover_url, images,
@@ -444,8 +480,14 @@ def _load_acquirable(c: sqlite3.Connection, app_kind: str, app_ref: str) -> dict
     if not ref:
         return None
     if app_kind in ("mini-app", "skill", ""):
-        aid = ref if "/" in ref else f"plugin/{ref}"
-        r = c.execute("SELECT * FROM registry_assets WHERE id=?", (aid,)).fetchone()
+        candidates = [ref] if "/" in ref else (
+            [f"skill/{ref}", f"plugin/{ref}"] if app_kind == "skill" else [f"plugin/{ref}"]
+        )
+        placeholders = ",".join("?" for _ in candidates)
+        r = c.execute(
+            f"SELECT * FROM registry_assets WHERE id IN ({placeholders}) AND status='approved'",
+            candidates,
+        ).fetchone()
         if not r:
             return None
         d = _registry_row_to_asset(r)
@@ -471,11 +513,27 @@ def square_acquire(post_id: str, u: sqlite3.Row = Depends(_actor_dep)) -> dict[s
         if payload is None:
             raise HTTPException(404, "关联的应用不存在")
         price = int(post["price_credits"] or 0)
+        sub_price = int(post["sub_price_credits"] or 0) if "sub_price_credits" in post.keys() else 0
         author_id = post["author_id"]
+        if sub_price > 0 and author_id != user_id:
+            sub_row = c.execute(
+                "SELECT 1 FROM plugin_subscriptions WHERE user_id=? AND plugin_ref=? AND expire_at>?",
+                (user_id, app_ref, m.now_ms()),
+            ).fetchone()
+            if sub_row is None:
+                raise HTTPException(402, "该应用需按月订阅后获取，请先开通订阅")
         creator_earned = 0
 
         c.execute("BEGIN IMMEDIATE")
         try:
+            if sub_price > 0 and author_id != user_id:
+                sub_row = c.execute(
+                    "SELECT 1 FROM plugin_subscriptions WHERE user_id=? AND plugin_ref=? AND expire_at>?",
+                    (user_id, app_ref, m.now_ms()),
+                ).fetchone()
+                if sub_row is None:
+                    c.execute("ROLLBACK")
+                    raise HTTPException(402, "该应用需按月订阅后获取，请先开通订阅")
             newly = False
             try:
                 c.execute(
@@ -531,20 +589,27 @@ def square_fork_post(post_id: str, u: sqlite3.Row = Depends(_actor_dep)) -> dict
     m = _core()
     m.rate_limit(f"square_fork:{u['user_id']}", m.SQUARE_POST_RATE_PER_MINUTE, 60)
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         post = c.execute("SELECT * FROM square_posts WHERE id=? AND status='approved'", (post_id,)).fetchone()
         if not post:
+            c.rollback()
             raise HTTPException(404, "帖子不存在")
         if not post["app_ref"]:
+            c.rollback()
             raise HTTPException(400, "仅关联应用的帖子可 fork")
         if post["author_id"] == u["user_id"]:
+            c.rollback()
             raise HTTPException(400, "不能 fork 自己的帖子")
-        if int(post["price_credits"] or 0) > 0:
-            raise HTTPException(400, "付费帖不可 fork,请先复刻")
+        sub_price = int(post["sub_price_credits"] or 0) if "sub_price_credits" in post.keys() else 0
+        if int(post["price_credits"] or 0) > 0 or sub_price > 0:
+            c.rollback()
+            raise HTTPException(403, "付费或订阅应用不支持复刻")
         existing = c.execute(
             "SELECT id FROM square_posts WHERE author_id=? AND forked_from=? LIMIT 1",
             (u["user_id"], post_id),
         ).fetchone()
         if existing:
+            c.rollback()
             return {"ok": True, "postId": existing["id"], "message": "already forked"}
         new_id = f"post_{secrets.token_hex(8)}"
         now = m.now_ms()
@@ -695,34 +760,43 @@ def square_like_post(post_id: str, u: sqlite3.Row = Depends(_actor_dep)) -> dict
     m = _core()
     m.rate_limit(f"sq_like:{u['user_id']}", 60, 60)
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         r = c.execute("SELECT id, likes_count, author_id FROM square_posts WHERE id=? AND status='approved'", (post_id,)).fetchone()
         if r is None:
+            c.rollback()
             raise HTTPException(404, "帖子不存在")
-        existed = c.execute("SELECT 1 FROM square_likes WHERE post_id=? AND user_id=?", (post_id, u["user_id"])).fetchone()
-        if not existed:
-            now = m.now_ms()
-            c.execute("INSERT OR IGNORE INTO square_likes(post_id, user_id, created_at) VALUES(?,?,?)",
-                      (post_id, u["user_id"], now))
-            c.execute("UPDATE square_posts SET likes_count = likes_count + 1, updated_at = ? WHERE id = ?", (now, post_id))
+        now = m.now_ms()
+        ins = c.execute(
+            "INSERT OR IGNORE INTO square_likes(post_id, user_id, created_at) VALUES(?,?,?)",
+            (post_id, u["user_id"], now),
+        )
+        delta = max(0, int(ins.rowcount or 0))
+        if delta > 0:
+            c.execute("UPDATE square_posts SET likes_count = likes_count + ?, updated_at = ? WHERE id = ?",
+                      (delta, now, post_id))
             _notify(c, r["author_id"], u["user_id"], "like", post_id)
-            c.commit()
-        return {"ok": True, "liked": True, "likesCount": r["likes_count"] + (0 if existed else 1)}
+        after = c.execute("SELECT likes_count FROM square_posts WHERE id=?", (post_id,)).fetchone()
+        c.commit()
+        return {"ok": True, "liked": True, "likesCount": int(after["likes_count"]) if after else 0}
 
 
 @router.delete("/square/posts/{post_id}/like")
 def square_unlike_post(post_id: str, u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         r = c.execute("SELECT id, likes_count FROM square_posts WHERE id=?", (post_id,)).fetchone()
         if r is None:
+            c.rollback()
             raise HTTPException(404, "帖子不存在")
-        existed = c.execute("SELECT 1 FROM square_likes WHERE post_id=? AND user_id=?", (post_id, u["user_id"])).fetchone()
-        if existed:
-            c.execute("DELETE FROM square_likes WHERE post_id=? AND user_id=?", (post_id, u["user_id"]))
-            c.execute("UPDATE square_posts SET likes_count = MAX(0, likes_count - 1), updated_at = ? WHERE id = ?",
-                      (m.now_ms(), post_id))
-            c.commit()
-        return {"ok": True, "liked": False, "likesCount": max(0, r["likes_count"] - (1 if existed else 0))}
+        rm = c.execute("DELETE FROM square_likes WHERE post_id=? AND user_id=?", (post_id, u["user_id"]))
+        delta = max(0, int(rm.rowcount or 0))
+        if delta > 0:
+            c.execute("UPDATE square_posts SET likes_count = MAX(0, likes_count - ?), updated_at = ? WHERE id = ?",
+                      (delta, m.now_ms(), post_id))
+        after = c.execute("SELECT likes_count FROM square_posts WHERE id=?", (post_id,)).fetchone()
+        c.commit()
+        return {"ok": True, "liked": False, "likesCount": max(0, int(after["likes_count"]) if after else 0)}
 
 
 @router.post("/square/posts/{post_id}/favorite")
@@ -730,34 +804,42 @@ def square_favorite_post(post_id: str, u: sqlite3.Row = Depends(_actor_dep)) -> 
     m = _core()
     m.rate_limit(f"sq_fav:{u['user_id']}", 60, 60)
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         r = c.execute("SELECT id, favorites_count FROM square_posts WHERE id=? AND status='approved'", (post_id,)).fetchone()
         if r is None:
+            c.rollback()
             raise HTTPException(404, "帖子不存在")
-        existed = c.execute("SELECT 1 FROM square_favorites WHERE user_id=? AND post_id=?", (u["user_id"], post_id)).fetchone()
-        if not existed:
-            now = m.now_ms()
-            c.execute("INSERT OR IGNORE INTO square_favorites(user_id, post_id, created_at) VALUES(?,?,?)",
-                      (u["user_id"], post_id, now))
-            c.execute("UPDATE square_posts SET favorites_count = favorites_count + 1, updated_at = ? WHERE id = ?",
-                      (now, post_id))
-            c.commit()
-        return {"ok": True, "favorited": True, "favoritesCount": r["favorites_count"] + (0 if existed else 1)}
+        now = m.now_ms()
+        ins = c.execute(
+            "INSERT OR IGNORE INTO square_favorites(user_id, post_id, created_at) VALUES(?,?,?)",
+            (u["user_id"], post_id, now),
+        )
+        delta = max(0, int(ins.rowcount or 0))
+        if delta > 0:
+            c.execute("UPDATE square_posts SET favorites_count = favorites_count + ?, updated_at = ? WHERE id = ?",
+                      (delta, now, post_id))
+        after = c.execute("SELECT favorites_count FROM square_posts WHERE id=?", (post_id,)).fetchone()
+        c.commit()
+        return {"ok": True, "favorited": True, "favoritesCount": int(after["favorites_count"]) if after else 0}
 
 
 @router.delete("/square/posts/{post_id}/favorite")
 def square_unfavorite_post(post_id: str, u: sqlite3.Row = Depends(_actor_dep)) -> dict[str, Any]:
     m = _core()
     with closing(m.db()) as c:
+        c.execute("BEGIN IMMEDIATE")
         r = c.execute("SELECT id, favorites_count FROM square_posts WHERE id=?", (post_id,)).fetchone()
         if r is None:
+            c.rollback()
             raise HTTPException(404, "帖子不存在")
-        existed = c.execute("SELECT 1 FROM square_favorites WHERE user_id=? AND post_id=?", (u["user_id"], post_id)).fetchone()
-        if existed:
-            c.execute("DELETE FROM square_favorites WHERE user_id=? AND post_id=?", (u["user_id"], post_id))
-            c.execute("UPDATE square_posts SET favorites_count = MAX(0, favorites_count - 1), updated_at = ? WHERE id = ?",
-                      (m.now_ms(), post_id))
-            c.commit()
-        return {"ok": True, "favorited": False, "favoritesCount": max(0, r["favorites_count"] - (1 if existed else 0))}
+        rm = c.execute("DELETE FROM square_favorites WHERE user_id=? AND post_id=?", (u["user_id"], post_id))
+        delta = max(0, int(rm.rowcount or 0))
+        if delta > 0:
+            c.execute("UPDATE square_posts SET favorites_count = MAX(0, favorites_count - ?), updated_at = ? WHERE id = ?",
+                      (delta, m.now_ms(), post_id))
+        after = c.execute("SELECT favorites_count FROM square_posts WHERE id=?", (post_id,)).fetchone()
+        c.commit()
+        return {"ok": True, "favorited": False, "favoritesCount": max(0, int(after["favorites_count"]) if after else 0)}
 
 
 @router.get("/square/posts/{post_id}/comments")

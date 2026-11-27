@@ -159,10 +159,17 @@ internal object UniverseRepository {
         EchoCharacterOption("008", "Luna", "Dream Walker"),
     )
 
+    private fun universeRequest(path: String): Request.Builder {
+        val builder = Request.Builder().url("${base()}$path")
+        AccountStore.token.takeIf { it.isNotBlank() }?.let {
+            builder.header("Authorization", "Bearer $it")
+        }
+        return builder
+    }
+
     suspend fun characters(): List<EchoCharacterOption> = withContext(Dispatchers.IO) {
         runCatching {
-            val req = Request.Builder()
-                .url("${base()}/api/canon/characters")
+            val req = universeRequest("/api/canon/characters")
                 .get()
                 .build()
             val rows = execute(req, Array<EchoCharacterDto>::class.java).toList()
@@ -194,40 +201,35 @@ internal object UniverseRepository {
                 "source" to "octopus-mobile",
             )
         )
-        val req = Request.Builder()
-            .url("${base()}/api/bindings")
+        val req = universeRequest("/api/bindings")
             .post(body.toRequestBody(jsonType))
             .build()
         execute(req, UniverseBindingDto::class.java)
     }
 
     suspend fun feed(): UniverseFeedDto = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${base()}/api/universe/feed/${currentUserId()}")
+        val req = universeRequest("/api/universe/feed/${currentUserId()}")
             .get()
             .build()
         execute(req, UniverseFeedDto::class.java)
     }
 
     suspend fun economyProducts(): List<EconomyProductDto> = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${base()}/api/economy/products")
+        val req = universeRequest("/api/economy/products")
             .get()
             .build()
         execute(req, Array<EconomyProductDto>::class.java).toList()
     }
 
     suspend fun economySummary(): EconomySummaryDto = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${base()}/api/economy/users/${currentUserId()}/summary")
+        val req = universeRequest("/api/economy/users/${currentUserId()}/summary")
             .get()
             .build()
         execute(req, EconomySummaryDto::class.java)
     }
 
     suspend fun identity(): UniverseIdentityDto = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${base()}/api/identity/users/${currentUserId()}")
+        val req = universeRequest("/api/identity/users/${currentUserId()}")
             .get()
             .build()
         execute(req, UniverseIdentityDto::class.java)
@@ -240,8 +242,7 @@ internal object UniverseRepository {
                 "scope" to scope,
             )
             realmId?.takeIf { it.isNotBlank() }?.let { payload["realm_id"] = it }
-            val req = Request.Builder()
-                .url("${base()}/api/identity/check-realm")
+            val req = universeRequest("/api/identity/check-realm")
                 .post(gson.toJson(payload).toRequestBody(jsonType))
                 .build()
             execute(req, AccessDecisionDto::class.java)
@@ -255,8 +256,7 @@ internal object UniverseRepository {
                 "reason" to "mobile_test_topup",
             )
         )
-        val req = Request.Builder()
-            .url("${base()}/api/economy/wallet/grant")
+        val req = universeRequest("/api/economy/wallet/grant")
             .post(body.toRequestBody(jsonType))
             .build()
         execute(req, Map::class.java)
@@ -270,16 +270,17 @@ internal object UniverseRepository {
                 "product_id" to productId,
             )
             characterId?.takeIf { it.isNotBlank() }?.let { payload["character_id"] = it }
-            val req = Request.Builder()
-                .url("${base()}/api/economy/purchases")
+            val req = universeRequest("/api/economy/purchases")
                 .post(gson.toJson(payload).toRequestBody(jsonType))
                 .build()
             execute(req, EconomyPurchaseResultDto::class.java)
         }
 
+    suspend fun purchaseProduct(productId: String, characterId: String? = null): EconomyPurchaseResultDto =
+        purchase(productId, characterId)
+
     suspend fun runDailyLifeTick(): Unit = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${base()}/api/neural/daily-life/run")
+        val req = universeRequest("/api/neural/daily-life/run")
             .post("{}".toRequestBody(jsonType))
             .build()
         execute(req, Map::class.java)
@@ -287,8 +288,7 @@ internal object UniverseRepository {
     }
 
     suspend fun syncOctopusAgents(): Unit = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
-            .url("${base()}/api/integrations/octopus/sync-agents")
+        val req = universeRequest("/api/integrations/octopus/sync-agents")
             .post("{}".toRequestBody(jsonType))
             .build()
         execute(req, Map::class.java)

@@ -3,6 +3,7 @@ package com.apk.claw.android.registry
 import android.content.Context
 import com.apk.claw.android.ClawApplication
 import com.apk.claw.android.R
+import com.apk.claw.android.plugin.PermissionGate
 import com.apk.claw.android.plugin.PluginActionDef
 import com.apk.claw.android.plugin.PluginManifest
 import com.google.gson.Gson
@@ -71,9 +72,9 @@ internal object CommunityMiniAppInstaller {
                     actions = data.tags.actions.map {
                         PluginActionDef(name = it, description = "", params = emptyList())
                     },
-                    allowTools = data.tags.allowTools,
-                    allowHosts = data.tags.allowHosts,
-                    allowDevice = data.tags.allowDevice,
+                    allowTools = sanitizeCommunityTools(data.tags.allowTools),
+                    allowHosts = sanitizeCommunityHosts(data.tags.allowHosts),
+                    allowDevice = data.tags.allowDevice.filter { it.isNotBlank() && it != "*" },
                     allowPay = false,   // 服务端 tags 里没有这个字段,恒不授予
                 )
                 File(dir, "manifest.json").writeText(gson.toJson(manifest))
@@ -113,6 +114,16 @@ internal object CommunityMiniAppInstaller {
         }
         return reason?.let { ClawApplication.instance.getString(it) }
     }
+
+    internal fun sanitizeCommunityTools(raw: List<String>): List<String> =
+        raw.map { it.trim() }
+            .filter { it.isNotEmpty() && it != "*" && it !in PermissionGate.RESTRICTED_MINIAPP_TOOLS }
+            .distinct()
+
+    internal fun sanitizeCommunityHosts(raw: List<String>): List<String> =
+        raw.map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() && it != "*" }
+            .distinct()
 
     /** 卸载:复用 [PluginRegistryStore.uninstall](删目录 + 移出清单),再刷新一次。 */
     fun uninstall(context: Context, slug: String) {

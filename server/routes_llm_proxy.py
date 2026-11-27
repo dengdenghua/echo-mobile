@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import re
 import secrets
 import sqlite3
 import time
@@ -15,6 +16,44 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 router = APIRouter()
+
+MAX_LLM_REQUEST_BYTES = 2 * 1024 * 1024
+UPSTREAM_HEALTH_TTL_S = 30.0
+_SAFE_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_SAFE_TASK_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+ALLOWED_IMAGE_MODELS = {
+    "agnes-image-2.1-flash",
+    "agnes-image-2.0",
+    "wanx2.1-t2i-turbo",
+    "wanx2.1-t2i-plus",
+    "wanx-v1",
+}
+ALLOWED_VIDEO_MODELS = {
+    "agnes-video-v2.0",
+    "agnes-video-v1.0",
+    "wanx2.1-t2v-turbo",
+    "wanx2.1-t2v-plus",
+}
+_upstream_health_cache: dict[Any, tuple[float, dict[str, Any]]] = {}
+
+
+def _estimate_prompt_tokens(body: dict[str, Any]) -> int:
+    total_chars = 0
+    for msg in (body.get("messages") or []):
+        if not isinstance(msg, dict):
+            continue
+        content = msg.get("content", "")
+        if isinstance(content, str):
+            total_chars += len(content)
+        elif content is not None:
+            total_chars += len(json.dumps(content, ensure_ascii=False, separators=(",", ":")))
+        if msg.get("tool_calls"):
+            total_chars += len(json.dumps(msg["tool_calls"], ensure_ascii=False, separators=(",", ":")))
+    for schema_key in ("tools", "functions"):
+        val = body.get(schema_key)
+        if val:
+            total_chars += len(json.dumps(val, ensure_ascii=False, separators=(",", ":")))
+    return total_chars // 4
 
 
 from app import actor as _actor_dep
@@ -125,6 +164,13 @@ async def chat_completions(body: dict[str, Any], request: Request, u: sqlite3.Ro
     m = _core()
     m.rate_limit(f"chat:{u['user_id']}", 60, 60)
 
+    cl_hdr = request.headers.get("content-length")
+    if cl_hdr and cl_hdr.isdigit() and int(cl_hdr) > MAX_LLM_REQUEST_BYTES:
+        raise HTTPException(status_code=413, detail="请求体过大(上限 2MB)")
+    serialized_size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if serialized_size > MAX_LLM_REQUEST_BYTES:
+        raise HTTPException(status_code=413, detail="请求体过大(上限 2MB)")
+
     model, spec = m._resolve_model(body.get("model"))
     mult = float(spec.get("multiplier", 1.0))
     prov = m.PROVIDERS.get(spec.get("provider", "qwen"), {})
@@ -145,9 +191,7 @@ async def chat_completions(body: dict[str, Any], request: Request, u: sqlite3.Ro
     req_n = body.get("n")
     n = min(req_n, m.MAX_COMPLETIONS) if isinstance(req_n, int) and req_n > 0 else 1
 
-    prompt_est = sum(
-        len(str(msg.get("content", ""))) for msg in (body.get("messages") or []) if isinstance(msg, dict)
-    ) // 4
+    prompt_est = _estimate_prompt_tokens(body)
     hold = 0 if unlimited else max(1, math.ceil((prompt_est + max_out * n) / 1000 * m.CREDITS_PER_1K_TOKENS * mult))
     if unlimited:
         reserved = {"gift": 0, "daily": 0, "paid": 0}
@@ -208,7 +252,8 @@ async def chat_completions(body: dict[str, Any], request: Request, u: sqlite3.Ro
         out_chars = 0
         settled = False
         try:
-            async with httpx.AsyncClient(timeout=None) as client:
+            stream_timeout = httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)
+            async with httpx.AsyncClient(timeout=stream_timeout) as client:
                 async with client.stream("POST", url, headers=headers, json=payload) as r:
                     if r.status_code >= 400:
                         await asyncio.to_thread(_settle, 0, 0)
@@ -257,11 +302,15 @@ async def chat_completions(body: dict[str, Any], request: Request, u: sqlite3.Ro
 async def images_generations(body: dict[str, Any], u: sqlite3.Row = Depends(_actor_dep)) -> Any:
     m = _core()
     m.rate_limit(f"image:{u['user_id']}", 20, 60)
+    req_model = str(body.get("model") or m.IMAGE_MODEL).strip()
+    allowed_img = ALLOWED_IMAGE_MODELS | {m.IMAGE_MODEL}
+    if not _SAFE_MODEL_ID_RE.fullmatch(req_model) or ".." in req_model or req_model not in allowed_img:
+        raise HTTPException(status_code=400, detail="不支持或非法的生图模型")
     base, key = m._agnes_upstream()
     ref_id = "img_" + secrets.token_hex(8)
     charged = await m._run_sync(lambda: _charge_media(u, m.IMAGE_CREDITS, "image_gen", ref_id))
     payload = {
-        "model": str(body.get("model") or m.IMAGE_MODEL),
+        "model": req_model,
         "prompt": str(body.get("prompt") or "")[:4000],
         "n": 1,
         "size": str(body.get("size") or "1024x1024"),
@@ -290,10 +339,14 @@ async def video_generations(body: dict[str, Any], u: sqlite3.Row = Depends(_acto
     m = _core()
     m.rate_limit(f"videoday:{u['user_id']}", m.VIDEO_DAILY_QUOTA, 86400)
     m.rate_limit(f"videomin:{u['user_id']}", 1, 60)
+    req_model = str(body.get("model") or m.VIDEO_MODEL).strip()
+    allowed_vid = ALLOWED_VIDEO_MODELS | {m.VIDEO_MODEL}
+    if not _SAFE_MODEL_ID_RE.fullmatch(req_model) or ".." in req_model or req_model not in allowed_vid:
+        raise HTTPException(status_code=400, detail="不支持或非法的生视频模型")
     base, key = m._agnes_upstream()
     ref_id = "vid_" + secrets.token_hex(8)
     charged = await m._run_sync(lambda: _charge_media(u, m.VIDEO_CREDITS, "video_gen", ref_id))
-    payload = {"model": str(body.get("model") or m.VIDEO_MODEL), "prompt": str(body.get("prompt") or "")[:4000]}
+    payload = {"model": req_model, "prompt": str(body.get("prompt") or "")[:4000]}
     import httpx
     try:
         async with httpx.AsyncClient(timeout=60) as client:
@@ -321,6 +374,8 @@ async def video_generations(body: dict[str, Any], u: sqlite3.Row = Depends(_acto
 async def video_poll(video_id: str, u: sqlite3.Row = Depends(_actor_dep)) -> Any:
     m = _core()
     m.rate_limit(f"videopoll:{u['user_id']}", 120, 60)
+    if not _SAFE_TASK_ID_RE.fullmatch(video_id) or ".." in video_id:
+        raise HTTPException(status_code=400, detail="非法的视频任务 ID")
     if not await m._run_sync(_video_task_owned, u["user_id"], video_id):
         raise HTTPException(status_code=404, detail="视频任务不存在")
     base, key = m._agnes_upstream()
@@ -361,8 +416,18 @@ def healthz() -> dict[str, Any]:
 
 
 @router.get("/healthz/upstream")
-async def healthz_upstream() -> dict[str, Any]:
+async def healthz_upstream(request: Request) -> dict[str, Any]:
     m = _core()
+    m.rate_limit(f"healthz_up:{m.client_ip(request)}", 12, 60)
+    cfg_key = tuple(
+        (name, str(prov.get("base_url") or ""), bool(prov.get("api_key")))
+        for name, prov in sorted(m.PROVIDERS.items())
+    )
+    now = time.time()
+    cached = _upstream_health_cache.get(cfg_key)
+    if cached is not None and (now - cached[0]) < UPSTREAM_HEALTH_TTL_S:
+        return cached[1]
+
     results: dict[str, Any] = {}
     import httpx
     for name, prov in m.PROVIDERS.items():
@@ -380,4 +445,8 @@ async def healthz_upstream() -> dict[str, Any]:
         except Exception as e:
             results[name] = {"status": "error", "error": type(e).__name__}
     all_ok = all(v.get("status") in ("ok", "not_configured") for v in results.values())
-    return {"status": "ok" if all_ok else "degraded", "upstreams": results}
+    payload = {"status": "ok" if all_ok else "degraded", "upstreams": results}
+    if len(_upstream_health_cache) >= 16:
+        _upstream_health_cache.clear()
+    _upstream_health_cache[cfg_key] = (now, payload)
+    return payload

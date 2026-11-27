@@ -16,6 +16,28 @@ import com.apk.claw.android.utils.KVUtils
  */
 object PermissionGate {
 
+    /** 高危/敏感工具：严禁通过普通 allow_tools 静默授予给小程序，必须显式单授 `tool:<name>`。 */
+    val RESTRICTED_MINIAPP_TOOLS: Set<String> = setOf(
+        "read_sms",
+        "send_sms",
+        "shell",
+        "root_shell",
+        "shizuku_shell",
+        "import_skill",
+        "write_file",
+        "delete_file",
+        "edit_file",
+        "file_write",
+        "ssh_exec",
+        "tap",
+        "swipe",
+        "long_press",
+        "input_text",
+        "system_key",
+    )
+
+    private val ALLOWED_HOST_SCHEMES = setOf("http", "https")
+
     private fun key(id: String) = "PLUGIN_GRANTS_$id"
 
     fun grantedCaps(id: String): Set<String> =
@@ -31,18 +53,31 @@ object PermissionGate {
         KVUtils.putString(key(id), s.joinToString(","))
     }
 
-    /** 该 URL 的 host 是否在插件声明的 allowHosts 内(默认 deny;支持精确 / 子域 / "*")。 */
+    /** 该 URL 的 host 是否在插件声明的 allowHosts 内(默认 deny;通配符 "*" 需用户显式授予 "host:*")。 */
+    @Suppress("ReturnCount")
     fun allowHost(m: PluginManifest, url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        if (m.allowHosts.isEmpty()) return false
-        if (m.allowHosts.any { it == "*" }) return true
-        val host = runCatching { Uri.parse(url).host }.getOrNull() ?: return false
-        return m.allowHosts.any { host == it || host.endsWith(".$it") }
+        if (url.isNullOrBlank() || m.allowHosts.isEmpty()) return false
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase()
+        val host = parsed.host?.lowercase()?.takeIf { it.isNotBlank() }
+        if (scheme !in ALLOWED_HOST_SCHEMES || host == null) return false
+        val wildcardGranted = m.allowHosts.any { it == "*" } && "host:*" in grantedCaps(m.id)
+        return wildcardGranted || m.allowHosts.any { entry ->
+            val allowed = entry.trim().lowercase()
+            allowed.isNotEmpty() && allowed != "*" && (host == allowed || host.endsWith(".$allowed"))
+        }
     }
 
-    /** 该工具名是否在插件声明的 allowTools 内。 */
-    fun allowTool(m: PluginManifest, tool: String): Boolean =
-        m.allowTools.any { it == "*" || it == tool }
+    /** 该工具名是否在插件声明的 allowTools 内(禁用通配符 "*" 静默授权;高危工具需用户显式授予)。 */
+    fun allowTool(m: PluginManifest, tool: String): Boolean {
+        val normalized = tool.trim()
+        return when {
+            normalized.isEmpty() || normalized == "*" -> false
+            normalized in RESTRICTED_MINIAPP_TOOLS ->
+                normalized in m.allowTools && "tool:$normalized" in grantedCaps(m.id)
+            else -> m.allowTools.any { it.trim() == normalized }
+        }
+    }
 
     /** 敏感设备能力:manifest 声明 + 用户已授予,两者皆需。 */
     fun allowDevice(m: PluginManifest, cap: String): Boolean =

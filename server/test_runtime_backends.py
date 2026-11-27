@@ -129,10 +129,25 @@ def test_remote_relay_hub_and_pubsub_hook() -> None:
         assert con_ws.sent[-1] == {"type": "evt"}
         assert forwarded[-1] == ("consoles", "d1", {"type": "evt"})
 
-        fut = await hub.open_http_request("r1")
-        assert await hub.resolve_http_response("r1", {"status": 200}) is True
+        fut = await hub.open_http_request("r1", device_id="d1")
+        assert await hub.resolve_http_response("r1", {"status": 200}, device_id="d_other") is False
+        assert not fut.done()
+        assert await hub.resolve_http_response("r1", {"status": 200}, device_id="d1") is True
         assert await fut == {"status": 200}
         await hub.cancel_http_request("r2")
+
+        # Verify attach_device closes old socket outside hub._lock (no lock starvation)
+        class _ReplacementCheckingWS(_FakeWS):
+            async def close(self, code: int = 1000, reason: str = "") -> None:
+                # Acquiring hub.is_online requires hub._lock; would deadlock if close() ran under _lock!
+                assert await asyncio.wait_for(hub.is_online("d_swap"), timeout=0.5) is True
+                await super().close(code, reason)
+
+        old_ws = _ReplacementCheckingWS()
+        new_ws = _FakeWS()
+        await hub.attach_device("d_swap", old_ws)
+        await hub.attach_device("d_swap", new_ws)
+        assert old_ws.closed == [(4001, "replaced")]
 
         await hub.close_device("d1", code=4003, reason="done")
         assert dev_ws.closed == [(4003, "done")]
@@ -140,6 +155,44 @@ def test_remote_relay_hub_and_pubsub_hook() -> None:
         assert await hub.is_online("d1") is False
 
     asyncio.run(scenario())
+
+
+def test_in_memory_rate_limiter_bounded_lru_eviction(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [2000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    limiter = InMemoryRateLimitBackend(max_buckets=8)
+    for i in range(20):
+        assert limiter.allow(f"k_{i}", 5, 60.0) == (True, 0)
+        assert len(limiter.buckets) <= 8
+    # Touch k_15 so it moves to MRU, then insert 4 more keys; k_15 must survive while older keys evict.
+    assert limiter.allow("k_15", 5, 60.0) == (True, 0)
+    for i in range(20, 24):
+        assert limiter.allow(f"k_{i}", 5, 60.0) == (True, 0)
+    assert "k_15" in limiter.buckets
+    assert len(limiter.buckets) == 8
+
+
+def test_redis_rate_limiter_uses_atomic_eval_and_pipeline_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types
+    from runtime_backends import RedisRateLimitBackend
+
+    eval_calls: list[tuple] = []
+
+    class _EvalRedis:
+        def eval(self, script: str, numkeys: int, *args: str):
+            eval_calls.append((numkeys, args))
+            if len(eval_calls) == 1:
+                return [1, "0"]
+            return [0, str(time.time())]
+
+    fake_mod = types.SimpleNamespace(Redis=types.SimpleNamespace(from_url=lambda *_a, **_k: _EvalRedis()))
+    monkeypatch.setitem(sys.modules, "redis", fake_mod)
+    rl = RedisRateLimitBackend("redis://127.0.0.1:6379/0")
+    assert rl.allow("u1", 1, 60.0) == (True, 0)
+    ok, retry = rl.allow("u1", 1, 60.0)
+    assert ok is False and retry >= 1
+    assert len(eval_calls) == 2
 
 
 def test_asgi_lifespan_without_on_event_hooks(tmp_path: Path) -> None:

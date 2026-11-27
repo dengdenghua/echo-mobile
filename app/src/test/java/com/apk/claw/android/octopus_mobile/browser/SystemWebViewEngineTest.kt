@@ -101,9 +101,10 @@ class SystemWebViewEngineTest {
     }
 
     @Test
-    fun `createView allows file access`() {
+    fun `createView disables file and content access`() {
         val view = engine.createView(context) as WebView
-        assertTrue(view.settings.allowFileAccess)
+        assertFalse(view.settings.allowFileAccess)
+        assertFalse(view.settings.allowContentAccess)
     }
 
     @Test

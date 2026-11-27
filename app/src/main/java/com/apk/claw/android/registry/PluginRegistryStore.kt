@@ -19,9 +19,19 @@ import java.util.zip.ZipInputStream
  * 安全:sha256 校验在写盘前做(与 RegistrySkillStore 相同原则)。
  * 沙箱:只写 filesDir,不碰 assets(assets 才是 fail-closed 的内置面)。
  */
+@Suppress("TooManyFunctions")
 internal object PluginRegistryStore {
 
     private val gson = Gson()
+    private val SLUG_RE = Regex("^[a-z0-9][a-z0-9_-]{0,63}$")
+    internal const val MAX_EXTRACTED_ZIP_BYTES = 32L * 1024L * 1024L
+    private const val MAX_ZIP_ENTRIES = 512
+    private const val ZIP_BUFFER_BYTES = 8 * 1024
+    private const val ZIP_MAGIC_0 = 0x50
+    private const val ZIP_MAGIC_1 = 0x4B
+    private const val MIN_ZIP_HEADER_BYTES = 4
+
+    internal fun isValidSlug(slug: String): Boolean = SLUG_RE.matches(slug)
 
     data class InstalledPlugin(
         val id: String,
@@ -86,7 +96,9 @@ internal object PluginRegistryStore {
      *
      * 返回 null = 成功;非 null = 错误信息。
      */
+    @Suppress("ReturnCount")
     suspend fun install(context: Context, asset: RegistryAsset, data: RegistryDownloadData): String? {
+        if (!isValidSlug(asset.slug)) return "非法插件标识: ${asset.slug}"
         if (data.body.isBlank()) return "插件 body 为空,无法安装"
         return withContext(Dispatchers.IO) {
             runCatching {
@@ -98,34 +110,33 @@ internal object PluginRegistryStore {
                     return@withContext "校验失败:服务端未提供 checksum,已拒绝安装"
                 }
                 val actual = sha256Hex(rawBytes)
-                if (!actual.equals(expectedCs, ignoreCase = true))
+                if (!actual.equals(expectedCs, ignoreCase = true)) {
                     return@withContext "校验失败:checksum 不符,已拒绝安装"
+                }
 
-                val destDir = File(pluginsDir(context), asset.slug).apply { mkdirs() }
+                val baseDir = pluginsDir(context)
+                val baseCanon = baseDir.canonicalPath
+                val destDir = File(baseDir, asset.slug)
+                val destCanon = destDir.canonicalPath
+                if (!destCanon.startsWith(baseCanon + File.separator)) {
+                    return@withContext "非法插件目录: ${asset.slug}"
+                }
+                destDir.mkdirs()
 
-                // 判断是 ZIP 还是纯文本 manifest
-                val isZip = rawBytes.size >= 4 && rawBytes[0] == 0x50.toByte() && rawBytes[1] == 0x4B.toByte()
+                val isZip = rawBytes.size >= MIN_ZIP_HEADER_BYTES &&
+                    rawBytes[0] == ZIP_MAGIC_0.toByte() &&
+                    rawBytes[1] == ZIP_MAGIC_1.toByte()
                 if (isZip) {
-                    // ZipInputStream 展开:只允许写 destDir 内(防 path traversal)
-                    ZipInputStream(rawBytes.inputStream()).use { zip ->
-                        var entry = zip.nextEntry
-                        while (entry != null) {
-                            val name = entry.name.trimStart('/', '\\')
-                            if (name.contains("..")) { zip.closeEntry(); entry = zip.nextEntry; continue }
-                            val target = File(destDir, name)
-                            if (!target.canonicalPath.startsWith(destDir.canonicalPath))
-                                return@withContext "非法路径: ${entry.name}"
-                            if (entry.isDirectory) { target.mkdirs() }
-                            else {
-                                target.parentFile?.mkdirs()
-                                FileOutputStream(target).use { out -> zip.copyTo(out) }
-                            }
-                            zip.closeEntry()
-                            entry = zip.nextEntry
-                        }
+                    val zipErr = extractZipSafely(rawBytes, destDir)
+                    if (zipErr != null) {
+                        destDir.deleteRecursively()
+                        return@withContext zipErr
                     }
                 } else {
-                    // 纯 manifest JSON(browser-script / tool)
+                    if (rawBytes.size.toLong() > MAX_EXTRACTED_ZIP_BYTES) {
+                        destDir.deleteRecursively()
+                        return@withContext "插件体积超限,已拒绝安装"
+                    }
                     File(destDir, "manifest.json").writeBytes(rawBytes)
                 }
 
@@ -149,9 +160,64 @@ internal object PluginRegistryStore {
         }
     }
 
+    @Suppress("ReturnCount", "NestedBlockDepth", "CyclomaticComplexMethod")
+    internal fun extractZipSafely(rawBytes: ByteArray, destDir: File): String? {
+        val destCanon = destDir.canonicalPath
+        val destPrefix = destCanon + File.separator
+        var totalBytes = 0L
+        var entryCount = 0
+        ZipInputStream(rawBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            val buffer = ByteArray(ZIP_BUFFER_BYTES)
+            while (entry != null) {
+                if (++entryCount > MAX_ZIP_ENTRIES) return "压缩包文件数量超限,已拒绝安装"
+                val rawName = entry.name
+                val name = rawName.trimStart('/', '\\')
+                if (name.isBlank() || rawName.contains("..") || name.contains('\\')) {
+                    return "非法路径: $rawName"
+                }
+                val target = File(destDir, name)
+                val targetCanon = target.canonicalPath
+                if (entry.isDirectory) {
+                    if (targetCanon != destCanon && !targetCanon.startsWith(destPrefix)) {
+                        return "非法路径: $rawName"
+                    }
+                    target.mkdirs()
+                } else {
+                    if (!targetCanon.startsWith(destPrefix)) {
+                        return "非法路径: $rawName"
+                    }
+                    target.parentFile?.mkdirs()
+                    FileOutputStream(target).use { out ->
+                        while (true) {
+                            val read = zip.read(buffer)
+                            if (read <= 0) break
+                            totalBytes += read
+                            if (totalBytes > MAX_EXTRACTED_ZIP_BYTES) {
+                                return "插件解压体积超限(>32MB),已拒绝安装"
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        return null
+    }
+
     /** 卸载:删目录 + 移出清单。重启后 PluginManager 不再加载。 */
     fun uninstall(context: Context, slug: String) {
-        runCatching { File(pluginsDir(context), slug).deleteRecursively() }
+        if (!isValidSlug(slug)) return
+        runCatching {
+            val baseDir = pluginsDir(context)
+            val baseCanon = baseDir.canonicalPath
+            val target = File(baseDir, slug)
+            if (target.canonicalPath.startsWith(baseCanon + File.separator)) {
+                target.deleteRecursively()
+            }
+        }
         val m = readManifest(context)
         m.plugins.removeAll { it.slug == slug }
         writeManifest(context, m)

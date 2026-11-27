@@ -115,4 +115,39 @@ class McpClientTest {
         assertEquals("Read a file", tool.description)
         assertTrue(tool.inputSchema.has("properties"))
     }
+
+    @Test
+    fun `SSE endpoint 仅允许同源且非元数据的 URL`() {
+        assertEquals(
+            "http://127.0.0.1:3001/messages?session=abc",
+            McpClient.resolveValidatedSseEndpoint(
+                "http://127.0.0.1:3001/sse",
+                "/messages?session=abc",
+                resolveDns = false,
+            ),
+        )
+        // 跨域或跨端口重定向一律拒绝
+        assertNull(
+            McpClient.resolveValidatedSseEndpoint(
+                "http://127.0.0.1:3001/sse",
+                "http://127.0.0.1:9527/api/llm",
+                resolveDns = false,
+            ),
+        )
+        assertNull(
+            McpClient.resolveValidatedSseEndpoint(
+                "https://mcp.example.com/sse",
+                "https://evil.example.com/messages",
+                resolveDns = false,
+            ),
+        )
+        // 云元数据与 link-local 一律拒绝
+        assertNull(
+            McpClient.resolveValidatedSseEndpoint(
+                "http://169.254.169.254/sse",
+                "/latest/meta-data",
+                resolveDns = false,
+            ),
+        )
+    }
 }

@@ -20,6 +20,10 @@ class RouteContext(
 ) {
 
     companion object {
+        /** 单次请求体上限 16 MiB，防止恶意超大 Content-Length 触发 ByteArray OOM。 */
+        const val MAX_BODY_BYTES = 16 * 1024 * 1024
+        private const val BODY_READ_CHUNK_BYTES = 8 * 1024
+
         /** 每请求的 Origin,用于 CORS 回显。NanoHTTPD 单请求单线程,ThreadLocal 安全。 */
         private val requestOrigin = ThreadLocal<String?>()
     }
@@ -78,16 +82,19 @@ class RouteContext(
         // 直接按 Content-Length 从原始输入流读字节,以 UTF-8 解码 —— 绕开 NanoHTTPD.parseBody
         // 把 body 当 ASCII/ISO-8859-1 解码导致中文丢失的问题。
         val raw = runCatchingOrDefault("ConfigServer", "{}") {
-            val len = session.headers["content-length"]?.toIntOrNull() ?: 0
-            if (len <= 0) return@runCatchingOrDefault "{}"
-            val buf = ByteArray(len)
-            var off = 0
-            while (off < len) {
-                val r = session.inputStream.read(buf, off, len - off)
+            val lenLong = session.headers["content-length"]?.trim()?.toLongOrNull() ?: 0L
+            if (lenLong <= 0L || lenLong > MAX_BODY_BYTES) return@runCatchingOrDefault "{}"
+            val targetLen = lenLong.toInt()
+            val out = java.io.ByteArrayOutputStream(minOf(targetLen, BODY_READ_CHUNK_BYTES))
+            val chunk = ByteArray(minOf(targetLen, BODY_READ_CHUNK_BYTES))
+            var remaining = targetLen
+            while (remaining > 0) {
+                val r = session.inputStream.read(chunk, 0, minOf(chunk.size, remaining))
                 if (r <= 0) break
-                off += r
+                out.write(chunk, 0, r)
+                remaining -= r
             }
-            String(buf, 0, off, Charsets.UTF_8)
+            out.toString(Charsets.UTF_8.name())
         }
         return runCatchingOrNull("ConfigServer") {
             gson.fromJson(raw.ifBlank { "{}" }, JsonObject::class.java)

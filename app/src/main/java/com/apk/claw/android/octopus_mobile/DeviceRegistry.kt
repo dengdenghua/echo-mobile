@@ -2,6 +2,7 @@ package com.apk.claw.android.octopus_mobile
 
 import android.os.Handler
 import android.os.Looper
+import com.apk.claw.android.server.AccountLanDevice
 import com.apk.claw.android.utils.KVUtils
 import com.apk.claw.android.utils.SecretKeyValueStore
 import com.google.gson.Gson
@@ -25,6 +26,7 @@ class DeviceRegistry(
         private const val TAG = "DeviceRegistry"
         private const val KEY_DEVICE_REGISTRY = "OCTOPUS_DEVICE_REGISTRY"
         internal const val TOKEN_KEY_PREFIX = "octopus_device_lan_token_"
+        internal const val MAX_DISCOVERED_DEVICES = 64
         /** 30 秒无心跳标记为离线 */
         private const val OFFLINE_TIMEOUT_MS = 30_000L
 
@@ -72,16 +74,29 @@ class DeviceRegistry(
     }
 
     /**
-     * 插入或更新设备。
+     * 插入或更新设备（最多保留 [MAX_DISCOVERED_DEVICES] 条，防局域网伪造 beacon 撑爆内存与 MMKV）。
      */
     fun upsertDevice(device: DeviceInfo) {
+        if (device.deviceId.isBlank()) return
         synchronized(devices) {
             val existing = devices[device.deviceId]
+            if (existing == null && devices.size >= MAX_DISCOVERED_DEVICES) {
+                evictOldestLocked()
+            }
             devices[device.deviceId] = mergeDiscovered(existing, device, System.currentTimeMillis())
             emitUpdate()
         }
         persist()
         XLog.d(TAG, "upsertDevice: ${device.deviceId} (${device.deviceName}) at ${device.ip}:${device.configServerPort}")
+    }
+
+    private fun evictOldestLocked() {
+        while (devices.size >= MAX_DISCOVERED_DEVICES) {
+            val victim = devices.values.minWithOrNull(
+                compareBy<DeviceInfo> { it.online }.thenBy { it.lastSeenTs },
+            ) ?: break
+            devices.remove(victim.deviceId)
+        }
     }
 
     /**
@@ -157,18 +172,20 @@ class DeviceRegistry(
     }
 
     /**
-     * 用账号云端下发的 LAN 凭证(host → authToken)补全已发现设备的 token。
-     * beacon 出于明文安全不携带 token,真 token 通过账号 /remote/devices 通道下发,
-     * 这里按 IP 匹配写回,使预览 / 远程控制 / 点击输入都能带上正确的 Bearer。
+     * 用账号云端下发的 LAN 凭证补全已发现设备的 token。
+     * 安全约束：必须同时匹配非空 `deviceId` 与 `ip == host(lanBaseUrl)`，绝不单凭 IP 下发 `lanAuthToken`。
      */
-    fun applyAccountTokens(hostToToken: Map<String, String>) {
-        if (hostToToken.isEmpty()) return
+    fun applyAccountDevices(accountDevices: List<AccountLanDevice>) {
+        val byId = accountDevices
+            .filter { it.deviceId.isNotBlank() && it.lanAuthToken.isNotBlank() }
+            .associateBy { it.deviceId }
+        if (byId.isEmpty()) return
         var changed = false
         synchronized(devices) {
             for ((id, device) in devices) {
-                val token = hostToToken[device.ip] ?: continue
-                if (token.isNotBlank() && device.authToken != token) {
-                    devices[id] = device.copy(authToken = token)
+                val updatedToken = matchingAccountToken(device, byId[device.deviceId])
+                if (updatedToken != null && device.authToken != updatedToken) {
+                    devices[id] = device.copy(authToken = updatedToken)
                     changed = true
                 }
             }
@@ -178,8 +195,21 @@ class DeviceRegistry(
         }
         if (changed) {
             persist()
-            XLog.d(TAG, "applyAccountTokens: 补全 ${hostToToken.size} 台账号设备的 LAN token")
+            XLog.d(TAG, "applyAccountDevices: 同步 ${byId.size} 台账号设备的 LAN token")
         }
+    }
+
+    private fun matchingAccountToken(device: DeviceInfo, accountDevice: AccountLanDevice?): String? {
+        val host = accountDevice?.let { raw ->
+            runCatching { java.net.URI(raw.lanBaseUrl).host?.trim('[', ']') }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+        }
+        val matches = accountDevice != null &&
+            device.deviceId.isNotBlank() &&
+            device.deviceId == accountDevice.deviceId &&
+            device.ip == host
+        return if (matches) accountDevice?.lanAuthToken else null
     }
 
     /**

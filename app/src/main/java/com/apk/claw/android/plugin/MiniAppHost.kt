@@ -36,6 +36,7 @@ object MiniAppHost {
     private const val REQUEST_FILE_CHOOSER = 0x5f01
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    @Suppress("DEPRECATION")
     fun createWebView(activity: Activity, manifest: PluginManifest): WebView? {
         val pageUrl = resolvePageUrl(activity, manifest) ?: return null
         val localPrefixes = allowedLocalPrefixes(activity, manifest)
@@ -57,7 +58,7 @@ object MiniAppHost {
             loadWithOverviewMode = true
             cacheMode = WebSettings.LOAD_DEFAULT
             textZoom = 100
-            allowContentAccess = true
+            allowContentAccess = false
             setGeolocationEnabled(false)
         }
 
@@ -73,17 +74,24 @@ object MiniAppHost {
         wv.isHorizontalScrollBarEnabled = false
 
         val bridge = OctopusBridge(manifest, WeakReference(activity))
+        bridge.configureTrustedOrigin(pageUrl, localPrefixes)
         bridge.attachWebView(wv)
         wv.tag = bridge
         wv.addJavascriptInterface(bridge, "octopusNative")
 
         wv.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                view.evaluateJavascript(OctopusBridge.SHIM_JS, null)
+                bridge.updateCurrentPageUrl(url)
+                if (WebViewUrlPolicy.fileNavigation(url, localPrefixes).allow) {
+                    view.evaluateJavascript(OctopusBridge.SHIM_JS, null)
+                }
             }
             override fun onPageFinished(view: WebView, url: String?) {
+                bridge.updateCurrentPageUrl(url)
                 bridge.onPageFinished()
-                injectSafeAreaCss(view)
+                if (WebViewUrlPolicy.fileNavigation(url, localPrefixes).allow) {
+                    injectSafeAreaCss(view)
+                }
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val u = request.url?.toString() ?: return true
@@ -91,16 +99,25 @@ object MiniAppHost {
                     val verdict = WebViewUrlPolicy.fileNavigation(u, localPrefixes)
                     if (!verdict.allow) {
                         Log.w(TAG, "blocked local navigation: ${verdict.reason} $u")
+                    } else if (request.isForMainFrame) {
+                        bridge.updateCurrentPageUrl(u)
                     }
                     return !verdict.allow
                 }
                 if (u.startsWith("octopus://")) {
-                    bridge.handleScheme(u)
+                    if (bridge.isTrustedMiniAppDocument()) {
+                        bridge.handleScheme(u)
+                    }
                     return true
                 }
                 if (u.startsWith("http://") || u.startsWith("https://")) {
                     val host = request.url?.host ?: return true
-                    if (PermissionGate.allowHost(manifest, u)) return false
+                    if (PermissionGate.allowHost(manifest, u)) {
+                        if (request.isForMainFrame) {
+                            bridge.updateCurrentPageUrl(u)
+                        }
+                        return false
+                    }
                     bridge.openExternalUrlDirect(u)
                     return true
                 }

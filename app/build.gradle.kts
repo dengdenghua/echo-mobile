@@ -487,6 +487,9 @@ tasks.register<JacocoReport>("jacocoTestReport") {
 // with nothing in the log to say which test hung (it passes in ~3 minutes on Windows). Cap the task
 // so CI fails fast, and on CI print each test as it starts so the last STARTED line names the culprit.
 tasks.withType<Test>().configureEach {
+    maxParallelForks = 1
+    maxHeapSize = "1536m"
+    jvmArgs("-XX:MaxMetaspaceSize=512m")
     timeout.set(Duration.ofMinutes(20))
     testLogging {
         if (System.getenv("CI") != null) events("started", "skipped", "failed") else events("failed")

@@ -56,13 +56,21 @@ class EchoUniverseTools {
             return generated
         }
 
+        private fun authedBuilder(path: String): Request.Builder {
+            val builder = Request.Builder().url("${base()}$path")
+            AccountStore.token.takeIf { it.isNotBlank() }?.let {
+                builder.header("Authorization", "Bearer $it")
+            }
+            return builder
+        }
+
         suspend fun <T> get(path: String, clazz: Class<T>): T = withContext(Dispatchers.IO) {
-            val req = Request.Builder().url("${base()}$path").get().build()
+            val req = authedBuilder(path).get().build()
             execute(req, clazz)
         }
 
         suspend fun <T> post(path: String, body: String, clazz: Class<T>): T = withContext(Dispatchers.IO) {
-            val req = Request.Builder().url("${base()}$path").post(body.toRequestBody(jsonType)).build()
+            val req = authedBuilder(path).post(body.toRequestBody(jsonType)).build()
             execute(req, clazz)
         }
 
@@ -193,7 +201,7 @@ class EchoUniverseTools {
                                     appendLine("== NPC 列表（${npcs.size}）==")
                                     npcs.forEach { n ->
                                         appendLine("- ${n["id"] ?: n["name"]} | ${n["name"]}" +
-                                            (n["type"]?.let { " [$it]" } ?: ""))
+                                            ((n["npc_type"] ?: n["type"])?.let { " [$it]" } ?: ""))
                                     }
                                 }
                             }
@@ -233,13 +241,14 @@ class EchoUniverseTools {
 
         override fun getDescriptionCN() =
             "向 ECHO 世界提交一个行动/事件，影响世界走向。提交后 Echo 引擎会模拟所有角色反应，" +
-                "事件可能进入正史（canon）或仅影响个人（personal）。" +
-                "scope='personal' 只影响自己；scope='canon' 影响全员正史（需审核）。" +
+                "有效 scope：'personal'(默认,只影响自己) | 'instance' | 'arc' | 'city' | " +
+                "'nation' | 'planet' | 'main'(全员正史,需审核;传 'canon' 会自动映射为 'main')。" +
                 "行动示例：传信给某人、探索某区域、触发某事件、与 NPC 交互。"
 
         override fun getDescriptionEN() =
-            "Submit an action/event to the ECHO world. The engine simulates character reactions. " +
-                "scope='personal' affects only you; scope='canon' affects all (requires review)."
+            "Submit an action/event to the ECHO world. Valid scopes: " +
+                "'personal' (default), 'instance', 'arc', 'city', 'nation', 'planet', 'main' " +
+                "('canon' is automatically normalized to 'main')."
 
         override fun getParameters(): List<ToolParameter> = listOf(
             ToolParameter(
@@ -254,7 +263,7 @@ class EchoUniverseTools {
             ),
             ToolParameter(
                 "scope", "string",
-                "影响范围：'personal'(默认,只影响自己) | 'canon'(影响正史,需审核)",
+                "影响范围：'personal'(默认) | 'instance' | 'arc' | 'city' | 'nation' | 'planet' | 'main'(正史)",
                 isRequired = false,
             ),
             ToolParameter(
@@ -272,14 +281,15 @@ class EchoUniverseTools {
                         ?: return@withTimeoutOrNull ToolResult.error("'title' 不能为空", ToolErr.INVALID_PARAM)
                     val summary = optionalString(params, "summary", "").takeIf { it.isNotBlank() }
                         ?: return@withTimeoutOrNull ToolResult.error("'summary' 不能为空", ToolErr.INVALID_PARAM)
-                    val scope = optionalString(params, "scope", "personal")
+                    val scope = optionalString(params, "scope", "personal").trim().ifBlank { "personal" }
+                    val normalizedScope = normalizeScope(scope)
                     val realmId = optionalString(params, "realm_id", "").takeIf { it.isNotBlank() }
                     val userId = Net.currentUserId()
                     try {
                         val req = RealmEventRequest(
                             title = title,
                             summary = summary,
-                            scope = scope,
+                            scope = normalizedScope,
                             realmId = realmId,
                             submitter = "octopus-agent:$userId",
                             content = summary,
@@ -293,10 +303,10 @@ class EchoUniverseTools {
                             buildString {
                                 appendLine("✅ 行动已提交到 ECHO 世界")
                                 appendLine("标题：${resp.title}")
-                                appendLine("范围：$scope" + (realmId?.let { " · 领域 $it" } ?: ""))
+                                appendLine("范围：$normalizedScope" + (realmId?.let { " · 领域 $it" } ?: ""))
                                 appendLine("时间：${resp.createdAt}")
                                 appendLine("类型：${resp.eventType}")
-                                if (scope == "canon") {
+                                if (normalizedScope == "main") {
                                     appendLine("⚠️ 正史事件需审核，结果稍后在 echo_observe events 中查看")
                                 } else {
                                     appendLine("个人事件已生效，可用 echo_observe feed 查看后续影响")
@@ -371,6 +381,9 @@ class EchoUniverseTools {
     companion object {
         private const val ECHO_TIMEOUT_MS = 15_000L
         private const val ECHO_LOCAL_USER_KEY = "ECHO_UNIVERSE_LOCAL_USER_ID"
+
+        internal fun normalizeScope(scope: String): String =
+            if (scope.trim().equals("canon", ignoreCase = true)) "main" else scope.trim().ifBlank { "personal" }
 
         /** 一次性注册所有 Echo 工具 */
         fun registerAll() {

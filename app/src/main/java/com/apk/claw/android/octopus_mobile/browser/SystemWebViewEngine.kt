@@ -55,7 +55,10 @@ class SystemWebViewEngine : BrowserEngine {
     private var idleRunnable: Runnable? = null
 
     @SuppressLint("SetJavaScriptEnabled")
+    @Suppress("DEPRECATION", "LongMethod")
     override fun createView(context: Context): View {
+        idleRunnable?.let { Handler(Looper.getMainLooper()).removeCallbacks(it) }
+        idleRunnable = null
         val webView = WebView(context)
 
         val settings: WebSettings = webView.settings.apply {
@@ -78,8 +81,8 @@ class SystemWebViewEngine : BrowserEngine {
             // 文字大小:浏览器设置里可调(默认 100)。
             textZoom = com.apk.claw.android.utils.KVUtils.getBrowserTextZoom()
 
-            allowFileAccess = true
-            allowContentAccess = true
+            allowFileAccess = false
+            allowContentAccess = false
             // 安全:禁止 file:// 页面跨源读取本地文件 / 其它 file:// 源。
             // 开着这两项时,恶意本地页面可越权读取 app 私有文件,浏览器场景必须关。
             allowFileAccessFromFileURLs = false
@@ -126,6 +129,7 @@ class SystemWebViewEngine : BrowserEngine {
                 gmBridge.clearDocumentAuthorization()
                 // 取消上一页的 idle 定时任务
                 idleRunnable?.let { Handler(Looper.getMainLooper()).removeCallbacks(it) }
+                idleRunnable = null
                 // doc-start 不支持时的 stealth 兜底注入(尽早,但可能晚于部分 head 脚本)
                 if (!docStartSupported) {
                     view.evaluateJavascript(BrowserPluginHost.bridgeFrameGuardScript(), null)
@@ -135,7 +139,8 @@ class SystemWebViewEngine : BrowserEngine {
                 // 但不如 addDocumentStartJavaScript 早;在支持 DOCUMENT_START_SCRIPT 时也做一次以
                 // 覆盖URL匹配逻辑——addDocumentStartJavaScript 是全局注册的,这里按URL过滤)
                 if (BrowserPluginHost.hasInjectedScriptForUrl(url)) {
-                    gmBridge.authorizeDocument(url)
+                    gmBridge.setConnectWhitelist(BrowserPluginHost.connectWhitelistForUrl(url))
+                    gmBridge.authorizeDocument(url, BrowserPluginHost.grantedApisForUrl(url))
                 }
                 BrowserPluginHost.scriptsForUrl(url, Userscript.RunAt.DOCUMENT_START).forEach { js ->
                     view.evaluateJavascript(js, null)
@@ -146,20 +151,25 @@ class SystemWebViewEngine : BrowserEngine {
                 currentUrlValue = url
                 gmBridge.updateUrl(url)
                 if (BrowserPluginHost.hasInjectedScriptForUrl(url)) {
-                    gmBridge.authorizeDocument(url)
+                    gmBridge.setConnectWhitelist(BrowserPluginHost.connectWhitelistForUrl(url))
+                    gmBridge.authorizeDocument(url, BrowserPluginHost.grantedApisForUrl(url))
                 }
                 // @run-at document-end:DOM 就绪后立即注入
                 BrowserPluginHost.scriptsForUrl(url, Userscript.RunAt.DOCUMENT_END).forEach { js ->
                     view.evaluateJavascript(js, null)
                 }
-                // @run-at document-idle:onPageFinished 后延迟 200ms 注入,模拟 DOMContentLoaded+idle 时机
+                // @run-at document-idle:取消旧任务后延迟 200ms 注入,注入前确认视图和 URL 未跳转
+                idleRunnable?.let { Handler(Looper.getMainLooper()).removeCallbacks(it) }
+                idleRunnable = null
                 val idleScripts = BrowserPluginHost.scriptsForUrl(url, Userscript.RunAt.DOCUMENT_IDLE)
                 if (idleScripts.isNotEmpty()) {
                     val r = Runnable {
-                        idleScripts.forEach { js -> view.evaluateJavascript(js, null) }
+                        if (activeWebView === view && view.url == url) {
+                            idleScripts.forEach { js -> view.evaluateJavascript(js, null) }
+                        }
                     }
                     idleRunnable = r
-                    Handler(Looper.getMainLooper()).postDelayed(r, 200)
+                    Handler(Looper.getMainLooper()).postDelayed(r, IDLE_INJECT_DELAY_MS)
                 }
                 _events.tryEmit(EngineEvent.PageFinished(url, view.title ?: ""))
             }
@@ -408,6 +418,7 @@ class SystemWebViewEngine : BrowserEngine {
 
     companion object {
         private const val BLOCKED_NAVIGATION_ERROR = -1001
+        private const val IDLE_INJECT_DELAY_MS = 200L
 
         private const val DESKTOP_CHROME_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +

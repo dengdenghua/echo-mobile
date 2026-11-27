@@ -128,6 +128,8 @@ object KVUtils {
     /** 必须走加密存储的敏感 Key 集合 */
     private val SECURE_KEYS = setOf(
         "dot_computer_token",
+        // MCP server 配置列表 JSON（内含 SSE Authorization header / stdio env API keys，首次读取自动从明文 MMKV 迁移）
+        "mcp_servers",
         KEY_DINGTALK_APP_SECRET,
         KEY_FEISHU_APP_SECRET,
         KEY_QQ_APP_SECRET,
@@ -177,6 +179,9 @@ object KVUtils {
     /** 判断 key 是否应走加密存储（精确匹配或前缀匹配）。 */
     private fun isSecureKey(key: String): Boolean =
         key in SECURE_KEYS || SECURE_KEY_PREFIXES.any { key.startsWith(it) }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun isSensitiveKeyForTest(key: String): Boolean = isSecureKey(key)
 
     /**
      * 在 Application.onCreate 中调用初始化

@@ -52,6 +52,11 @@ class DeviceDiscoveryManager(
         /** 账号 token 同步:首次延迟(让 beacon 先发现设备)+ 周期 */
         private const val ACCOUNT_SYNC_INITIAL_DELAY_MS = 3_000L
         private const val ACCOUNT_SYNC_INTERVAL_MS = 15_000L
+        private const val MAX_DEVICE_NAME_LEN = 64
+        private const val MAX_VERSION_LEN = 32
+        private const val MIN_PORT = 1
+        private const val MAX_PORT = 65535
+        private val DEVICE_ID_REGEX = Regex("^[A-Za-z0-9._:-]{1,128}$")
     }
 
     private val gson = Gson()
@@ -181,12 +186,14 @@ class DeviceDiscoveryManager(
         }
     }
 
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
     private fun processBeacon(json: String, sourceIp: String) {
         try {
             val map = gson.fromJson(json, Map::class.java) as? Map<*, *> ?: return
             if (map["type"] != BEACON_TYPE) return
 
-            val deviceId = map["deviceId"] as? String ?: return
+            val deviceId = (map["deviceId"] as? String)?.trim().orEmpty()
+            if (deviceId.isBlank() || !DEVICE_ID_REGEX.matches(deviceId)) return
             // 忽略自己的 beacon
             if (deviceId == localDeviceId) return
 
@@ -203,13 +210,17 @@ class DeviceDiscoveryManager(
                 XLog.w(TAG, "Beacon from $sourceIp carried authToken in plaintext UDP; ignoring it")
             }
 
+            val rawPort = (map["configServerPort"] as? Double)?.toInt() ?: ConfigServer.PORT
+            val safePort = if (rawPort in MIN_PORT..MAX_PORT) rawPort else ConfigServer.PORT
+            val rawName = (map["deviceName"] as? String)?.trim().orEmpty()
+
             val device = DeviceInfo(
                 deviceId = deviceId,
-                deviceName = map["deviceName"] as? String ?: deviceId,
+                deviceName = rawName.ifBlank { deviceId }.take(MAX_DEVICE_NAME_LEN),
                 ip = sourceIp,
-                configServerPort = (map["configServerPort"] as? Double)?.toInt() ?: ConfigServer.PORT,
-                androidVersion = map["androidVersion"] as? String ?: "",
-                appVersion = map["appVersion"] as? String ?: "",
+                configServerPort = safePort,
+                androidVersion = (map["androidVersion"] as? String).orEmpty().take(MAX_VERSION_LEN),
+                appVersion = (map["appVersion"] as? String).orEmpty().take(MAX_VERSION_LEN),
                 authToken = ""
             )
 
@@ -231,22 +242,18 @@ class DeviceDiscoveryManager(
     // ── 账号 token 同步 ──
 
     /**
-     * 周期从账号 /remote/devices 拉取同账号设备的 LAN 凭证,按 IP 补进 [registry]。
+     * 周期从账号 /remote/devices 拉取同账号设备的 LAN 凭证,按 deviceId + IP 双重校验补进 [registry]。
      * beacon 明文不带 token,靠这条把对端 ConfigServer 的真实 token 下发过来,
      * 远程投屏 / 控制才能通过对端鉴权(否则 401 → 黑屏)。未登录时静默跳过。
      */
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun accountTokenSyncLoop() {
         delay(ACCOUNT_SYNC_INITIAL_DELAY_MS)
         while (running && coroutineContext.isActive) {
             try {
                 val accountDevices = RemoteConsoleGateway.fetchAccountDevices()
                 if (accountDevices.isNotEmpty()) {
-                    val hostToToken = accountDevices.mapNotNull { d ->
-                        val host = runCatching { java.net.URI(d.lanBaseUrl).host }
-                            .getOrNull()?.takeIf { it.isNotBlank() }
-                        host?.let { it to d.lanAuthToken }
-                    }.toMap()
-                    registry.applyAccountTokens(hostToToken)
+                    registry.applyAccountDevices(accountDevices)
                 }
             } catch (e: Exception) {
                 XLog.w(TAG, "Account token sync failed: ${e.message}")

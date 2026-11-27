@@ -64,7 +64,48 @@ class McpClient(
         private const val PROTOCOL_VERSION = "2024-11-05"
         private const val CALL_TIMEOUT_MS = 60_000L
         private const val INIT_TIMEOUT_MS = 15_000L
+        private const val DEFAULT_HTTP_PORT = 80
+        private const val DEFAULT_HTTPS_PORT = 443
         private val idCounter = AtomicLong(1)
+
+        /**
+         * 解析并校验 SSE `endpoint` 事件下发的 POST 目标 URL：
+         * 1. 允许相对路径（按 [baseUrl] 解析）；
+         * 2. 强制与初始 `transport.url` 同源（scheme + host + 有效端口一致）；
+         * 3. 再次通过 [UrlGuard.checkConfiguredEndpoint]（阻断云元数据与 link-local）。
+         */
+        @Suppress("ReturnCount")
+        internal fun resolveValidatedSseEndpoint(
+            baseUrl: String,
+            endpoint: String,
+            resolveDns: Boolean = true,
+        ): String? {
+            val trimmed = endpoint.trim()
+            if (trimmed.isEmpty()) return null
+            val resolved = runCatching { java.net.URI(baseUrl).resolve(trimmed).toString() }.getOrNull()
+                ?: return null
+            if (!isSameOrigin(baseUrl, resolved)) return null
+            val verdict = UrlGuard.checkConfiguredEndpoint(resolved, resolveDns = resolveDns)
+            return if (verdict.allow) resolved else null
+        }
+
+        @Suppress("ReturnCount")
+        internal fun isSameOrigin(urlA: String, urlB: String): Boolean = runCatching {
+            val a = java.net.URI(urlA)
+            val b = java.net.URI(urlB)
+            val schemeA = a.scheme?.lowercase() ?: return@runCatching false
+            val schemeB = b.scheme?.lowercase() ?: return@runCatching false
+            val hostA = a.host?.lowercase()?.trim('[', ']') ?: return@runCatching false
+            val hostB = b.host?.lowercase()?.trim('[', ']') ?: return@runCatching false
+            schemeA == schemeB && hostA == hostB && effectivePort(a, schemeA) == effectivePort(b, schemeB)
+        }.getOrDefault(false)
+
+        private fun effectivePort(uri: java.net.URI, scheme: String): Int = when {
+            uri.port != -1 -> uri.port
+            scheme == "https" -> DEFAULT_HTTPS_PORT
+            scheme == "http" -> DEFAULT_HTTP_PORT
+            else -> -1
+        }
     }
 
     /** MCP 传输层抽象。 */
@@ -297,9 +338,18 @@ class McpClient(
         val factory = EventSources.createFactory(client)
         eventSource = factory.newEventSource(reqBuilder.build(), object : EventSourceListener() {
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
-                // SSE endpoint 事件:拿到 POST 端点
+                // SSE endpoint 事件:拿到 POST 端点（必须同源且通过 UrlGuard.checkConfiguredEndpoint）
                 if (type == "endpoint") {
-                    ssePostEndpoint = resolveUrl(transport.url, data)
+                    val validated = resolveValidatedSseEndpoint(transport.url, data)
+                    if (validated == null) {
+                        Log.e(TAG, "[$serverId] Rejected unsafe SSE endpoint: $data")
+                        ssePostEndpoint = null
+                        connected = false
+                        eventSource.cancel()
+                        onStatusChange?.invoke(false)
+                    } else {
+                        ssePostEndpoint = validated
+                    }
                     return
                 }
                 parseAndDispatch(data)
@@ -318,19 +368,6 @@ class McpClient(
         })
         // 等待 endpoint 事件
         Thread.sleep(500)  // 给 SSE 一点时间建立连接
-    }
-
-    /** 解析 SSE 端点 URL(可能是相对路径)。 */
-    private fun resolveUrl(baseUrl: String, endpoint: String): String {
-        return try {
-            if (endpoint.startsWith("http")) endpoint
-            else {
-                val base = java.net.URI(baseUrl)
-                base.resolve(endpoint).toString()
-            }
-        } catch (_: Exception) {
-            endpoint
-        }
     }
 
     // ── JSON-RPC ────────────────────────────────────────────────────────
