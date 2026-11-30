@@ -311,7 +311,7 @@ dependencies {
     // (SPAKE2 + TLS),conscrypt 提供 TLS,sun-security-android 提供 X509 证书生成。仅 11+ 可单机配对。
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("com.github.MuntashirAkon:sun-security-android:1.1")
-    implementation("org.conscrypt:conscrypt-android:2.5.3")
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
 
     // App 级前后台感知(ProcessLifecycleOwner):前台抑制悬浮控制条,后台才显示。见 ClawApplication。
     implementation("androidx.lifecycle:lifecycle-process:2.6.2")
