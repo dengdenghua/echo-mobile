@@ -92,7 +92,7 @@ jobs:
       # exited 1. build-native.sh runs the runner's own CMake from PATH, so the SDK cmake
       # package was never used and is not installed.
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           packages: ndk;${{ env.NDK_VERSION }}
 
