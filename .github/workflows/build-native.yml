@@ -116,7 +116,7 @@ jobs:
       # key 含 CMakeLists.txt 的 llama_cpp GIT_TAG,tag 一变就重建缓存。
       - name: Cache llama.cpp source
         id: cache-llama-src
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: app/.cxx/${{ matrix.abi }}-release/_deps/llama_cpp-src
           key: llama-cpp-src-${{ matrix.abi }}-${{ hashFiles('app/src/main/cpp/CMakeLists.txt') }}
