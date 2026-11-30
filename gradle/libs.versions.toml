@@ -1,6 +1,6 @@
 [versions]
 rhino = "1.7.15"
-agp = "9.1.0"
+agp = "9.5.3"
 coreKtx = "1.10.1"
 junit = "4.13.2"
 junitVersion = "1.1.5"
